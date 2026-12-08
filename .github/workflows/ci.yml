@@ -14,6 +14,7 @@ on:
         type: choice
         options:
           - compile   # build + unit tests on the simulator, no signing
+          - visionos-probe  # compile probe for visionOS SDK, no signing/upload
           - dry_run   # build, sign, upload to TestFlight; do not submit (needs signing secrets)
           - inspect   # read-only ASC state dump via the official REST API (needs ASC API key)
           - prepare   # create/reuse the draft version and associate the VALID build; do not submit
@@ -30,6 +31,86 @@ permissions:
   actions: read
 
 jobs:
+  visionos-probe:
+    name: visionOS compile probe (probe only, no signing/upload)
+    runs-on: xcode-27
+    timeout-minutes: 90
+    # Manual gate: only on workflow_dispatch with action=visionos-probe.
+    # Compiles the app for the visionOS SDK to collect unavailable-symbol /
+    # API gaps. No archive, export, TestFlight upload, or App Store submission.
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'visionos-probe'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest usable Xcode
+        run: |
+          set -euo pipefail
+          chosen=""
+          for app in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -Vr); do
+            if [ -d "$app/Contents/Developer" ]; then chosen="$app"; break; fi
+          done
+          if [ -z "$chosen" ]; then
+            echo "::error::No usable Xcode toolchain."; ls /Applications | grep -i xcode; exit 1
+          fi
+          echo "Selected: $chosen"
+          sudo xcode-select -s "$chosen/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if command -v xcodegen >/dev/null 2>&1; then
+            xcodegen --version; exit 0
+          fi
+          if command -v brew >/dev/null 2>&1; then
+            brew install xcodegen && xcodegen --version && exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/xcodegen" "$HOME/.local/bin"
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          bin=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
+          test -n "$bin" || { echo "::error::xcodegen binary not found in release archive"; exit 1; }
+          cp "$bin" "$HOME/.local/bin/xcodegen"
+          chmod +x "$HOME/.local/bin/xcodegen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xcodegen" --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Diagnose visionOS simulator availability
+        run: |
+          set -euo pipefail
+          echo "## SDKs (vision)"
+          xcodebuild -showsdks | grep -i vision || true
+          echo "## Simulator runtimes"
+          xcrun simctl list runtimes
+          echo "## Available vision devices"
+          xcrun simctl list devices available | grep -i vision || true
+
+      - name: Ensure a visionOS simulator device exists
+        run: |
+          set -euo pipefail
+          echo "## Vision device types"
+          xcrun simctl list devicetypes | grep -i vision || true
+          devtype=$(xcrun simctl list devicetypes | grep -i "Apple Vision Pro" | head -1 | sed -E 's/.*\((com\.apple[^)]+)\)/\1/')
+          echo "Using devicetype: $devtype"
+          xcrun simctl create "Vision Pro Probe" "$devtype" "com.apple.CoreSimulator.SimRuntime.xrOS-27-2"
+          xcrun simctl list devices available | grep -i vision || true
+
+      - name: Build for visionOS simulator (probe)
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project FollowDeck.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination "generic/platform=visionOS" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO
+          echo "PROBE_VISIONOS_BUILD_OK"
+
   validate:
     name: Validate structure & secrets
     runs-on: ubuntu-latest
@@ -216,7 +297,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     # dry_run / release require signing secrets; compile runs on every push.
-    if: github.event_name != 'pull_request' || github.event.inputs.action == ''
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action != 'visionos-probe')
     steps:
       - name: Checkout
         uses: actions/checkout@v4
