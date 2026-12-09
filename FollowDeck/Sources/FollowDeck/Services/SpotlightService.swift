@@ -9,7 +9,7 @@
 
 import Foundation
 import CoreSpotlight
-import MobileCoreServices
+import UniformTypeIdentifiers
 
 protocol SpotlightIndexerProtocol: AnyObject {
     /// Index (or refresh) a client record so it appears in system search.
@@ -33,7 +33,7 @@ final class SpotlightIndexer: SpotlightIndexerProtocol {
     }
 
     func index(client: Client) {
-        let attributes = CSSearchableItemAttributeSet(itemContentType: kUTTypeContact as String)
+        let attributes = CSSearchableItemAttributeSet(itemContentType: UTType.contact.identifier)
         attributes.title = client.name
         attributes.contentDescription = [client.email, client.phone].compactMap { $0 }.joined(separator: " · ")
         attributes.keywords = client.tags
@@ -47,7 +47,7 @@ final class SpotlightIndexer: SpotlightIndexerProtocol {
     }
 
     func index(deal: Deal) {
-        let attributes = CSSearchableItemAttributeSet(itemContentType: kUTTypeItem as String)
+        let attributes = CSSearchableItemAttributeSet(itemContentType: UTType.item.identifier)
         attributes.title = deal.title
         attributes.contentDescription = deal.stage.displayName
 
