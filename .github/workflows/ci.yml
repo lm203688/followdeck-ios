@@ -15,6 +15,7 @@ on:
         options:
           - compile   # build + unit tests on the simulator, no signing
           - visionos-probe  # compile probe for visionOS SDK, no signing/upload
+          - visionos-sign-probe  # signed archive probe for visionOS SDK, no export/upload/submit
           - dry_run   # build, sign, upload to TestFlight; do not submit (needs signing secrets)
           - inspect   # read-only ASC state dump via the official REST API (needs ASC API key)
           - prepare   # create/reuse the draft version and associate the VALID build; do not submit
