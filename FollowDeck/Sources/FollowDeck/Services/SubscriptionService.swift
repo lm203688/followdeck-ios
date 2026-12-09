@@ -63,6 +63,7 @@ final class StoreKitSubscriptionService: SubscriptionServiceProtocol {
     }
 
     func purchase(productID: String) async throws -> Set<String> {
+        #if os(iOS)
         let products = try await Product.products(for: [productID])
         guard let product = products.first(where: { $0.id == productID }) else {
             throw SubscriptionError.productNotFound
@@ -84,6 +85,11 @@ final class StoreKitSubscriptionService: SubscriptionServiceProtocol {
         }
 
         return await activeProductIDs()
+        #else
+        // StoreKit direct purchase is unavailable on visionOS; surface a clear
+        // unsupported error so the paywall can fall back to the free tier.
+        throw SubscriptionError.unavailable
+        #endif
     }
 
     func restorePurchases() async throws -> Set<String> {
@@ -141,6 +147,7 @@ enum SubscriptionError: Error, Equatable {
     case unverifiedTransaction
     case userCancelled
     case pending
+    case unavailable
 }
 
 /// Offline subscription service used only for screenshots and SwiftUI previews.
