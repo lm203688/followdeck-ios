@@ -17,6 +17,7 @@ on:
           - visionos-probe  # compile probe for visionOS SDK, no signing/upload
           - visionos-sign-probe  # signed archive probe for visionOS SDK, no export/upload/submit
           - visionos-export-probe  # archive + export probe for visionOS SDK, no upload/submit
+          - visionos-upload  # signed visionOS archive/export -> TestFlight upload (gated, no submission)
           - dry_run   # build, sign, upload to TestFlight; do not submit (needs signing secrets)
           - inspect   # read-only ASC state dump via the official REST API (needs ASC API key)
           - prepare   # create/reuse the draft version and associate the VALID build; do not submit
@@ -362,6 +363,230 @@ jobs:
           esac
           echo "VISIONOS_EXPORT_PROBE_OK"
 
+
+  visionos-upload:
+    name: visionOS TestFlight upload (gated, no submission)
+    runs-on: xcode-27
+    timeout-minutes: 90
+    # Gated real upload lane: archive/export the visionOS build on a compliant,
+    # monotonic build number and upload it to TestFlight as a visionOS build.
+    # It does NOT create an App Store version, attach the build to a release
+    # version, or submit for review.
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'visionos-upload'
+    env:
+      UPLOAD_BUILD_NUMBER: "5"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest usable Xcode
+        run: |
+          set -euo pipefail
+          chosen=""
+          for app in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -Vr); do
+            if [ -d "$app/Contents/Developer" ]; then chosen="$app"; break; fi
+          done
+          if [ -z "$chosen" ]; then
+            echo "::error::No usable Xcode toolchain."; ls /Applications | grep -i xcode; exit 1
+          fi
+          echo "Selected: $chosen"
+          sudo xcode-select -s "$chosen/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if command -v xcodegen >/dev/null 2>&1; then xcodegen --version; exit 0; fi
+          if command -v brew >/dev/null 2>&1; then brew install xcodegen && xcodegen --version && exit 0; fi
+          mkdir -p "$RUNNER_TEMP/xcodegen" "$HOME/.local/bin"
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          bin=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
+          test -n "$bin" || { echo "::error::xcodegen binary not found in release archive"; exit 1; }
+          cp "$bin" "$HOME/.local/bin/xcodegen"; chmod +x "$HOME/.local/bin/xcodegen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/xcodegen" --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Verify signing secrets (Route B)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+          DIST_CERT_P12: ${{ secrets.DIST_CERT_P12 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
+          PROVISIONING_PROFILE_WIDGET: ${{ secrets.PROVISIONING_PROFILE_WIDGET }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_CONTENT DIST_CERT_P12 DIST_CERT_PASSWORD PROVISIONING_PROFILE PROVISIONING_PROFILE_WIDGET; do
+            if [ -z "${!v:-}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing Route B signing secrets:$missing."; exit 1
+          fi
+          echo "All Route B signing secrets present."
+
+      - name: Prepare Route B signing material
+        id: prepare
+        env:
+          DIST_CERT_P12: ${{ secrets.DIST_CERT_P12 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
+          PROVISIONING_PROFILE_WIDGET: ${{ secrets.PROVISIONING_PROFILE_WIDGET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          echo "$DIST_CERT_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          KEYCHAIN="$RUNNER_TEMP/app-signing.keychain-db"
+          security create-keychain -p "$DIST_CERT_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$DIST_CERT_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/dist.p12" -P "$DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$DIST_CERT_PASSWORD" "$KEYCHAIN"
+          security list-keychain -d user -s "$KEYCHAIN"
+          echo "## Identities visible in signing keychain"
+          security find-identity -v -p codesigning "$KEYCHAIN" || true
+          install_profile() {
+            local b64="$1" out="$2" uuid_var="$3"
+            echo "$b64" | base64 --decode > "$out"
+            local uuid
+            uuid=$(security cms -D -i "$out" | plutil -extract UUID raw -)
+            cp "$out" "$HOME/Library/MobileDevice/Provisioning Profiles/${uuid}.mobileprovision"
+            echo "${uuid_var}=${uuid}" >> "$GITHUB_OUTPUT"
+            echo "Installed profile $uuid_var: $uuid"
+          }
+          install_profile "$PROVISIONING_PROFILE" "$RUNNER_TEMP/profile.mobileprovision" "profile_uuid"
+          install_profile "$PROVISIONING_PROFILE_WIDGET" "$RUNNER_TEMP/profile_widget.mobileprovision" "profile_uuid_widget"
+          echo "Prepared signing material."
+
+      - name: Archive Release build for visionOS
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project FollowDeck.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination "generic/platform=visionOS" \
+            -archivePath "$RUNNER_TEMP/FollowDeck.xcarchive" \
+            DEVELOPMENT_TEAM=98KA35Y747 \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            CURRENT_PROJECT_VERSION=${{ env.UPLOAD_BUILD_NUMBER }}
+
+      - name: Export visionOS archive (App Store)
+        env:
+          PROFILE_UUID: ${{ steps.prepare.outputs.profile_uuid }}
+          PROFILE_UUID_WIDGET: ${{ steps.prepare.outputs.profile_uuid_widget }}
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/ExportOptions.plist" "$PROFILE_UUID" "$PROFILE_UUID_WIDGET" <<'PY'
+          import sys, plistlib
+          path, uuid, uuid_widget = sys.argv[1], sys.argv[2], sys.argv[3]
+          data = {
+              "method": "app-store",
+              "teamID": "98KA35Y747",
+              "compileBitcode": False,
+              "provisioningProfiles": {
+                  "com.lixing.followdeck": uuid,
+                  "com.lixing.followdeck.widget": uuid_widget,
+              },
+          }
+          with open(path, "wb") as f:
+              plistlib.dump(data, f)
+          PY
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/FollowDeck.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+
+          echo "## Export directory contents"
+          ls -la "$RUNNER_TEMP/export"
+          test -f "$RUNNER_TEMP/export/FollowDeck.ipa" || { echo "::error::FollowDeck.ipa not exported"; ls -la "$RUNNER_TEMP/export"; exit 1; }
+
+      - name: Verify exported visionOS product
+        run: |
+          set -euo pipefail
+          EXPORT="$RUNNER_TEMP/export"
+          APP="$RUNNER_TEMP/unpacked/Payload/FollowDeck.app"
+          rm -rf "$RUNNER_TEMP/unpacked"; mkdir -p "$RUNNER_TEMP/unpacked"
+          unzip -q "$EXPORT/FollowDeck.ipa" -d "$RUNNER_TEMP/unpacked"
+          test -d "$APP" || { echo "::error::No Payload/FollowDeck.app in IPA"; exit 1; }
+          VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")
+          BUILD=$(plutil -extract CFBundleVersion raw "$APP/Info.plist")
+          SDK_NAME=$(plutil -extract DTSDKName raw "$APP/Info.plist" 2>/dev/null || echo unknown)
+          echo "IPA: version $VERSION build $BUILD, $SDK_NAME"
+          EXPECTED_BUILD="${{ env.UPLOAD_BUILD_NUMBER }}"
+          test "$BUILD" = "$EXPECTED_BUILD" || { echo "::error::Expected build $EXPECTED_BUILD, got $BUILD"; exit 1; }
+          case "$SDK_NAME" in
+            xros*|xrsimulator*) ;;
+            *) echo "::error::exported product linked against $SDK_NAME, expected xros"; exit 1 ;;
+          esac
+          # visionOS requires an explicit primary icon declaration (ITMS-90970).
+          PRIMARY_ICON=$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon raw "$APP/Info.plist" 2>/dev/null || echo "")
+          test -n "$PRIMARY_ICON" || { echo "::error::Missing CFBundleIcons.CFBundlePrimaryIcon (ITMS-90970)"; exit 1; }
+          echo "visionOS primary icon: $PRIMARY_ICON"
+          python3 - "$APP" <<'PY'
+          import glob, struct, sys, os
+          app = sys.argv[1]
+          pngs = [p for p in glob.glob(os.path.join(app, "AppIcon*.png"))] or \
+                 [p for p in glob.glob(os.path.join(app, "*.png")) if "Icon" in os.path.basename(p)]
+          print("icon candidates:", [os.path.basename(p) for p in pngs])
+          for p in pngs:
+              data = open(p, "rb").read()
+              if data[:8] != b"\x89PNG\r\n\x1a\n": continue
+              ct = struct.unpack(">IIBB", data[16:26])[3]
+              if ct in (4, 6) or b"tRNS" in data:
+                  sys.exit(f"::error::{os.path.basename(p)} still carries alpha (ITMS-90717)")
+          print("Bundle icons: no alpha channel")
+          PY
+          # visionOS App Icon must be present in Assets.car (ITMS-90963):
+          # a solidimagestack AppIcon with at least 2 applicable layers.
+          if [ ! -f "$APP/Assets.car" ]; then
+            echo "::error::Assets.car missing in visionOS product (ITMS-90963)"; exit 1
+          fi
+          xcrun --sdk xros assetutil --info "$APP/Assets.car" > "$RUNNER_TEMP/assets.car.json" 2>/dev/null || true
+          python3 - "$RUNNER_TEMP/assets.car.json" <<'PY'
+          import json, sys
+          try:
+              data = json.load(open(sys.argv[1]))
+          except Exception as e:
+              sys.exit(f"::error::cannot parse Assets.car ({e})")
+          hits = []
+          def walk(o):
+              if isinstance(o, dict):
+                  if o.get("Name") == "AppIcon":
+                      hits.append(o)
+                  for v in o.values(): walk(v)
+              elif isinstance(o, list):
+                  for v in o: walk(v)
+          walk(data)
+          stack = [h for h in hits if h.get("LayerCount")]
+          if not stack:
+              sys.exit("::error::Assets.car has no AppIcon stack (ITMS-90963)")
+          layers = stack[0].get("LayerCount")
+          if int(layers) < 2:
+              sys.exit(f"::error::visionOS AppIcon has only {layers} layer(s), need >=2 (ITMS-90963)")
+          print(f"visionOS AppIcon stack present: LayerCount={layers}")
+          PY
+          echo "VISIONOS_UPLOAD_PRODUCT_OK"
+
+      - name: Upload visionOS build to TestFlight
+        uses: apple-actions/upload-testflight-build@v5
+        with:
+          app-path: ${{ runner.temp }}/export/FollowDeck.ipa
+          app-type: visionos
+          issuer-id: ${{ secrets.ASC_ISSUER_ID }}
+          api-key-id: ${{ secrets.ASC_KEY_ID }}
+          api-private-key: ${{ secrets.ASC_KEY_CONTENT }}
+          uses-non-exempt-encryption: 'false'
+          wait-for-processing: 'false'
+
   validate:
     name: Validate structure & secrets
     runs-on: ubuntu-latest
@@ -548,7 +773,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     # dry_run / release require signing secrets; compile runs on every push.
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action != 'visionos-probe' && github.event.inputs.action != 'visionos-sign-probe' && github.event.inputs.action != 'visionos-export-probe')
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action != 'visionos-probe' && github.event.inputs.action != 'visionos-sign-probe' && github.event.inputs.action != 'visionos-export-probe' && github.event.inputs.action != 'visionos-upload')
     steps:
       - name: Checkout
         uses: actions/checkout@v4
