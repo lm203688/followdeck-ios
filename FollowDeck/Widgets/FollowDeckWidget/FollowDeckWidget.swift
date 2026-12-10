@@ -81,7 +81,6 @@ struct FollowDeckWidgetEntryView: View {
     }
 }
 
-@main
 struct FollowDeckWidget: Widget {
     private let kind = "FollowDeckWidget"
 
