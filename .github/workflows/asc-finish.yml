@@ -1,0 +1,136 @@
+name: ASC finish testflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: "ASC app id"
+        required: false
+        default: "6845480602"
+      tester_email:
+        description: "tester email"
+        required: false
+        default: "463102527@qq.com"
+
+permissions:
+  contents: read
+
+jobs:
+  finish:
+    name: Whats-new + tester + review
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: ${{ github.event.inputs.app_id }}
+      EMAIL: ${{ github.event.inputs.tester_email }}
+
+    steps:
+      - name: deps
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+
+      - name: run
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID = os.environ["ASC_KEY_ID"]; ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]; EMAIL = os.environ["EMAIL"]
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None, show=1500):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(),
+                           "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("!! HTTP", e.code, method, path, e.read().decode()[:show])
+                  return None
+
+          b = call("GET", "/v1/builds?filter[app]=%s&limit=3&sort=-uploadedDate" % APP)
+          bid = b["data"][0]["id"]
+          print("BUILD", bid)
+
+          # 1. What to Test (betaBuildLocalization)
+          bl = call("GET", "/v1/betaBuildLocalizations?filter[build]=%s" % bid)
+          if bl is None or not bl.get("data"):
+              r = call("POST", "/v1/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations",
+                  "attributes": {"locale": "en-US",
+                      "whatsNew": "Volume I opens twelve files. Each one asks for a real measurement: a distance by timing a sound, a room's resonance, a sound pressure level, a decay tail. Use headphones for the acoustic tasks. No account, no network, no data collected."},
+                  "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
+              print("whatsNew created:", r is not None)
+          else:
+              print("whatsNew exists:", json.dumps(bl)[:300])
+
+          # 2. tester state
+          t = call("GET", "/v1/betaTesters?filter[email]=%s" % EMAIL)
+          print("tester lookup:", json.dumps(t)[:500] if t else "failed")
+          if t and t.get("data"):
+              for tt in t["data"]:
+                  print("deleting stale tester", tt["id"], tt["attributes"].get("state"))
+                  call("DELETE", "/v1/betaTesters/%s" % tt["id"])
+              time.sleep(3)
+
+          # 3. internal group
+          groups = call("GET", "/v1/betaGroups?filter[app]=%s&limit=50" % APP)
+          gid_internal = None; gid_external = None
+          for g in (groups or {}).get("data", []):
+              print("group", g["id"], g["attributes"].get("name"), "internal=", g["attributes"].get("isInternalGroup"))
+              if g["attributes"].get("isInternalGroup"):
+                  gid_internal = g["id"]
+              if g["attributes"].get("name") == "Field Notes Testers":
+                  gid_external = g["id"]
+          print("internal gid", gid_internal, "external gid", gid_external)
+
+          # 4. create tester in internal group
+          r = call("POST", "/v1/betaTesters", {"data": {"type": "betaTesters",
+              "attributes": {"email": EMAIL, "firstName": "Xing", "lastName": "Li"},
+              "relationships": {"betaGroups": {"data": [{"type": "betaGroups", "id": gid_internal}]}}}})
+          print("tester created (internal):", r is not None)
+          new_id = (r or {}).get("data", {}).get("id")
+          print("new tester id:", new_id)
+
+          # 5. also attach tester to external group and attach build there
+          if gid_external:
+              if new_id:
+                  rr = call("POST", "/v1/betaGroups/%s/relationships/betaTesters" % gid_external,
+                            {"data": [{"type": "betaTesters", "id": new_id}]})
+                  print("tester attached external:", rr is not None)
+              rb = call("POST", "/v1/betaGroups/%s/relationships/builds" % gid_external,
+                        {"data": [{"type": "builds", "id": bid}]})
+              print("build attached external:", rb is not None)
+
+          # 6. retry beta app review
+          r = call("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
+              "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}}, show=2000)
+          print("review submit:", "OK" if r is not None else "FAILED", json.dumps(r)[:300] if r else "")
+
+          # 7. summary
+          final = call("GET", "/v1/builds/%s" % bid)
+          a = final["data"]["attributes"]
+          print("SUMMARY state=%s expired=%s betaReviewState=%s" % (
+              a.get("processingState"), a.get("expired"), json.dumps(a.get("betaReviewState"))))
+          st = call("GET", "/v1/betaGroups?filter[app]=%s" % APP)
+          print("groups final:", json.dumps([(g["attributes"].get("name"), g["attributes"].get("isInternalGroup"), g["attributes"].get("publicLink")) for g in st.get("data", [])]))
+          PY
