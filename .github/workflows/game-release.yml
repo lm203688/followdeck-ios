@@ -168,10 +168,12 @@ jobs:
               print("bundle id created:", bid)
 
           # 2. distribution certificates
-          certs = call("GET", "/v1/certificates?filter[certificateType]=IOS_DISTRIBUTION&limit=20")
-          cert_ids = [c["id"] for c in certs["data"]]
-          names = [(c["attributes"].get("displayName"), c["attributes"].get("expirationDate")) for c in certs["data"]]
-          print("certificates:", names)
+          certs = call("GET", "/v1/certificates?limit=100")
+          everything = [(c["attributes"].get("certificateType"), c["attributes"].get("displayName"),
+                         c["attributes"].get("expirationDate")) for c in certs["data"]]
+          print("certificates on account:", everything)
+          cert_ids = [c["id"] for c in certs["data"]
+                      if "DISTRIBUTION" in (c["attributes"].get("certificateType") or "")]
           if not cert_ids:
               raise SystemExit("no distribution certificate on the account")
 
