@@ -262,6 +262,16 @@ jobs:
           set -euo pipefail
           IPA="$RUNNER_TEMP/ipa/CompileErrors.ipa"
           test -f "$IPA"
+          set +e
           xcrun altool --upload-app -f "$IPA" -t ios \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
-            --verbose 2>&1 | tail -40
+            --verbose > "$RUNNER_TEMP/upload.log" 2>&1
+          status=$?
+          set -e
+          tail -40 "$RUNNER_TEMP/upload.log"
+          if [ $status -ne 0 ]; then
+            echo "::error::altool upload failed with status $status"
+            exit $status
+          fi
+          grep -q "No errors uploading" "$RUNNER_TEMP/upload.log" || {
+            echo "::error::upload log does not confirm success"; exit 1; }
