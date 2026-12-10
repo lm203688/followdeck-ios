@@ -1,0 +1,126 @@
+name: shots-visionos
+
+# App Store requires at least one Apple Vision Pro screenshot before a visionOS
+# version can be submitted, and the App Store Connect API cannot create
+# screenshot sets. So the frames have to come from a booted visionOS simulator:
+# build for the xrOS simulator, install, launch with the same cold-launch args
+# the iOS shots job uses, and screenshot the running window.
+#
+# Runs on the self-hosted xcode-27 runner because the visionOS 26 deployment
+# target needs that SDK (a hosted macos-15 image tops out below it).
+
+on:
+  workflow_dispatch:
+
+env:
+  SCHEME: FollowDeck
+  BUNDLE_ID: com.lixing.followdeck
+  RUNTIME: com.apple.CoreSimulator.SimRuntime.xrOS-27-2
+
+jobs:
+  visionos-shots:
+    name: visionOS screenshots
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest usable Xcode
+        run: |
+          set -euo pipefail
+          chosen=""
+          for app in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -Vr); do
+            if [ -d "$app/Contents/Developer" ]; then chosen="$app"; break; fi
+          done
+          test -n "$chosen" || { echo "::error::No Xcode toolchain"; exit 1; }
+          sudo xcode-select -s "$chosen/Contents/Developer" 2>/dev/null || xcode-select -s "$chosen/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if command -v xcodegen >/dev/null 2>&1; then xcodegen --version; exit 0; fi
+          if command -v brew >/dev/null 2>&1; then brew install xcodegen && xcodegen --version && exit 0; fi
+          mkdir -p "$RUNNER_TEMP/xcodegen" "$HOME/.local/bin"
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          bin=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
+          cp "$bin" "$HOME/.local/bin/xcodegen"; chmod +x "$HOME/.local/bin/xcodegen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Ensure a visionOS simulator device exists
+        id: sim
+        run: |
+          set -euo pipefail
+          xcrun simctl list runtimes | grep -i xr || true
+          NAME="Vision Pro Shots"
+          if ! xcrun simctl list devices available | grep -q "$NAME"; then
+            devtype=$(xcrun simctl list devicetypes | grep -i "Apple Vision Pro" | head -1 | sed -E 's/.*\((com\.apple[^)]+)\)/\1/')
+            echo "devicetype=$devtype"
+            test -n "$devtype" || { echo "::error::No Apple Vision Pro device type"; exit 1; }
+            xcrun simctl create "$NAME" "$devtype" "$RUNTIME" || xcrun simctl create "$NAME" "$devtype"
+          fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices available | grep -i vision || true
+
+      - name: Boot the simulator
+        run: |
+          set -euo pipefail
+          NAME="${{ steps.sim.outputs.name }}"
+          xcrun simctl boot "$NAME" 2>/dev/null || true
+          xcrun simctl bootstatus "$NAME" -b || true
+          sleep 20
+          xcrun simctl list devices | grep -i vision || true
+
+      - name: Build for visionOS simulator
+        run: |
+          set -euo pipefail
+          NAME="${{ steps.sim.outputs.name }}"
+          mkdir -p "$RUNNER_TEMP/dd"
+          xcodebuild build \
+            -project FollowDeck.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination "platform=visionOS Simulator,name=$NAME" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO -quiet
+          ls "$RUNNER_TEMP/dd/Build/Products"
+          test -d "$RUNNER_TEMP/dd/Build/Products/Debug-xrsimulator/FollowDeck.app" || {
+            echo "::error::visionOS simulator app not built"; exit 1; }
+          echo "VISIONOS_SHOTS_BUILD_OK"
+
+      - name: Capture screenshots
+        run: |
+          set -euo pipefail
+          NAME="${{ steps.sim.outputs.name }}"
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-xrsimulator/FollowDeck.app"
+          mkdir -p shots/visionos
+          xcrun simctl install "$NAME" "$APP"
+          xcrun simctl terminate "$NAME" "$BUNDLE_ID" 2>/dev/null || true
+          # Cold launch per tab with -uiTab, same mechanism as the iOS shots job.
+          for pair in "today:01-today" "pipeline:02-pipeline" "clients:03-clients" "followups:04-follow-ups"; do
+            host="${pair%%:*}"; name="${pair##*:}"
+            xcrun simctl launch "$NAME" "$BUNDLE_ID" "-uiTab=$host" >/dev/null
+            sleep 8
+            xcrun simctl io "$NAME" screenshot "shots/visionos/$name.png"
+            xcrun simctl terminate "$NAME" "$BUNDLE_ID" 2>/dev/null || true
+          done
+          python3 - <<'PY'
+          import glob, struct
+          for p in sorted(glob.glob("shots/visionos/*.png")):
+              d = open(p, "rb").read()
+              w, h = struct.unpack(">II", d[16:24])
+              print(f"{p}: {w}x{h} {len(d)//1024}KB")
+          PY
+
+      - name: Upload screenshot artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: followdeck-screenshots-visionos
+          path: shots/visionos/
+          if-no-files-found: error
