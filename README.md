@@ -1,5 +1,13 @@
 # FollowDeck
 
+## Current status (2026-12-10)
+
+- **Shipped:** iOS 1.1 and iOS 1.0 are both READY_FOR_SALE on the App Store (App ID 6838357401, en-US, individual account, mainland China excluded). iOS 1.0 shipped 2026-11-23, 1.1 shipped 2026-11-25.
+- **visionOS:** build #5 (min OS 26.0) is VALID, unexpired, APP_STORE_ELIGIBLE, in the internal TestFlight group. No visionOS App Store version draft has been created yet — that is the next release-side step.
+- **AI layer:** App Intents + AppEntity entity pickers with a non-empty `suggestedEntities` snapshot, an on-device Foundation Models bridge behind the `AIService` protocol with the L1 rule engine as fallback, Spotlight indexing, and a WidgetKit glance. Control Center control and Live Activity are not built yet.
+- **Build path:** Windows authors code and `project.yml`; XcodeGen + xcodebuild + signing run on the cloud macOS runner. No `test/build/release` command is ever run locally.
+- The paragraph below is the M2-era status record, kept for history; it predates the shipped builds and the AI layer.
+
 > A deal-stage follow-up copilot for independent service providers: track where each client sits in the
 > proposal → quote → contract → delivery → invoice → payment flow, and never drop a commitment or a late payment again.
 
