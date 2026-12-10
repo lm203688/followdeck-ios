@@ -60,7 +60,7 @@ jobs:
 
   release:
     name: Sign, archive and upload to TestFlight
-    runs-on: xcode-27
+    runs-on: macos-15
     timeout-minutes: 60
     if: github.event.inputs.action == 'release'
     steps:
