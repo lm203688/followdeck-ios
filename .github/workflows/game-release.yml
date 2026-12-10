@@ -273,5 +273,5 @@ jobs:
             echo "::error::altool upload failed with status $status"
             exit $status
           fi
-          grep -q "No errors uploading" "$RUNNER_TEMP/upload.log" || {
+          grep -qiE "UPLOAD SUCCEEDED with no errors|No errors uploading" "$RUNNER_TEMP/upload.log" || {
             echo "::error::upload log does not confirm success"; exit 1; }
