@@ -1,0 +1,86 @@
+name: ASC verify access
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: "ASC app id"
+        required: false
+        default: "6845480602"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify team + groups
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: ${{ github.event.inputs.app_id }}
+
+    steps:
+      - name: deps
+        run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+
+      - name: run
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID = os.environ["ASC_KEY_ID"]; ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None, show=800):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("!! HTTP", e.code, method, path, e.read().decode()[:show])
+                  return None
+
+          u = call("GET", "/v1/users?limit=20")
+          if u:
+              for x in u.get("data", []):
+                  a = x["attributes"]
+                  print("USER", a.get("username"), "|", a.get("firstName"), a.get("lastName"),
+                        "| roles", a.get("roles"), "| state", a.get("state") if "state" in a else "-")
+
+          groups = call("GET", "/v1/betaGroups?filter[app]=%s&limit=50" % APP)
+          for g in groups.get("data", []):
+              print("GROUP", g["id"], g["attributes"].get("name"), g["attributes"].get("isInternalGroup"))
+              t = call("GET", "/v1/betaGroups/%s/betaTesters?limit=50" % g["id"])
+              print("   testers:", [(x["attributes"].get("email"), x["attributes"].get("state")) for x in t.get("data", [])] if t else "fail")
+              b = call("GET", "/v1/betaGroups/%s/builds?limit=10" % g["id"])
+              print("   builds:", [(x["id"][:8], x["attributes"].get("version")) for x in b.get("data", [])] if b else "fail")
+
+          v = call("GET", "/v1/apps/%s/appStoreVersions?limit=5" % APP)
+          print("appStoreVersions:", [(x["attributes"].get("versionString"), x["attributes"].get("appStoreState")) for x in v.get("data", [])] if v else "fail")
+
+          ai = call("GET", "/v1/apps/%s/appInfos?limit=5" % APP)
+          print("appInfos:", json.dumps(ai)[:400] if ai else "fail")
+
+          br = call("GET", "/v1/apps/%s/betaAppReviewDetail" % APP)
+          print("betaAppReviewDetail link:", json.dumps(br)[:300] if br else "fail")
+          PY
