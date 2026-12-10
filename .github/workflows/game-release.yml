@@ -177,6 +177,15 @@ jobs:
           if not cert_ids:
               raise SystemExit("no distribution certificate on the account")
 
+          # 2b. probe: can this key create the app record itself?
+          try:
+              call("POST", "/v1/apps", {"data": {"type": "apps", "attributes": {
+                  "name": "Compile Errors: Field Notes", "primaryLocale": "en-US",
+                  "sku": "FIELDNOTES001"}, "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}}}}})
+              print("APP RECORD CREATED")
+          except Exception as exc:
+              print("app create probe failed:", type(exc).__name__)
+
           # 3. profile
           prof = call("POST", "/v1/profiles", {"data": {"type": "profiles",
               "attributes": {"name": "Field Notes App Store %d" % now, "profileType": "IOS_APP_STORE"},
