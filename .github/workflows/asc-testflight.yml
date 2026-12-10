@@ -24,7 +24,7 @@ jobs:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
-      APP_ID: "6845480692"
+      APP_ID: "6845480602"
       BETA_EMAIL: ${{ github.event.inputs.beta_email }}
       CONTACT_PHONE: ${{ github.event.inputs.contact_phone }}
     steps:
