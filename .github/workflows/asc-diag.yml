@@ -1,0 +1,69 @@
+name: ASC diag
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install deps
+        run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: Dump state
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID, ISS = os.environ["ASC_KEY_ID"], os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def call(path):
+              now = int(time.time())
+              tok = jwt.encode({"iss": ISS, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"},
+                               KEY, algorithm="ES256", headers={"kid": KID, "typ": "JWT"})
+              req = urllib.request.Request(BASE + path, headers={"Authorization": "Bearer " + tok})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      return json.load(r)
+              except urllib.error.HTTPError as e:
+                  print("HTTP", e.code, path, e.read().decode()[:300])
+                  return {}
+
+          apps = call("/v1/apps?limit=200&fields[apps]=name,bundleId,sku")
+          print("APPS", len(apps.get("data", [])))
+          target = None
+          for a in apps.get("data", []):
+              if "compileerrors" in (a["attributes"].get("bundleId") or ""):
+                  target = a
+                  print("TARGET", a["id"], a["attributes"].get("bundleId"), a["attributes"].get("name"))
+
+          builds = call("/v1/builds?limit=20&sort=-uploadedDate&include=app&fields[builds]=version,processingState,uploadedDate,expired,usesNonExemptEncryption")
+          included = {i["id"]: i for i in builds.get("included", [])}
+          print("ALL BUILDS", len(builds.get("data", [])))
+          for b in builds.get("data", []):
+              rel = b["relationships"].get("app", {}).get("data") or {}
+              appid = rel.get("id")
+              appname = included.get(appid, {}).get("attributes", {}).get("name")
+              print("  build", b["id"], b["attributes"].get("version"), b["attributes"].get("processingState"),
+                    "app=", appid, appname, "uploaded=", b["attributes"].get("uploadedDate"))
+
+          if target:
+              fb = call("/v1/builds?filter[app]=%s&limit=10" % target["id"])
+              print("FILTERED BUILDS", len(fb.get("data", [])))
+
+          groups = call("/v1/betaGroups?limit=50&fields[betaGroups]=name,isInternalGroup,publicLink")
+          print("GROUPS", [(g["id"], g["attributes"].get("name"), g["attributes"].get("isInternalGroup")) for g in groups.get("data", [])])
+          PY
