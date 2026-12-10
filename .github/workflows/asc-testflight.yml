@@ -1,0 +1,184 @@
+name: ASC TestFlight setup
+
+on:
+  workflow_dispatch:
+    inputs:
+      beta_email:
+        description: "tester email"
+        required: false
+        default: "463102527@qq.com"
+      contact_phone:
+        description: "review contact phone"
+        required: false
+        default: "+86 138 0000 0000"
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: Configure TestFlight
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480692"
+      BETA_EMAIL: ${{ github.event.inputs.beta_email }}
+      CONTACT_PHONE: ${{ github.event.inputs.contact_phone }}
+    steps:
+      - name: Install deps
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: Prepare key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+          wc -c /tmp/AuthKey.p8
+
+      - name: Configure
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID = os.environ["ASC_KEY_ID"]
+          ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]
+          EMAIL = os.environ["BETA_EMAIL"]
+          PHONE = os.environ["CONTACT_PHONE"]
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(),
+                           "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("HTTP", e.code, method, path, e.read().decode()[:700])
+                  return None
+
+          # 1. wait for a processed build
+          build = None
+          for i in range(40):
+              b = call("GET", "/v1/builds?filter[app]=%s&limit=5&sort=-uploadedDate" % APP)
+              if b and b.get("data"):
+                  for item in b["data"]:
+                      st = item["attributes"].get("processingState")
+                      print("seen build", item["attributes"].get("version"), "state=", st)
+                      if st == "VALID":
+                          build = item
+                          break
+              if build:
+                  break
+              time.sleep(30)
+
+          if not build:
+              print("NO VALID BUILD YET")
+              raise SystemExit(1)
+
+          bid = build["id"]
+          print("BUILD", bid, build["attributes"].get("version"), build["attributes"].get("buildNumber"))
+
+          # 2. export compliance
+          if build["attributes"].get("usesNonExemptEncryption") is None:
+              r = call("PATCH", "/v1/builds/%s" % bid, {"data": {"type": "builds", "id": bid,
+                  "attributes": {"usesNonExemptEncryption": False}}})
+              print("compliance patched:", bool(r))
+          else:
+              print("compliance already set:", build["attributes"].get("usesNonExemptEncryption"))
+
+          # 3. beta app localization
+          loc = call("GET", "/v1/betaAppLocalizations?filter[app]=%s" % APP)
+          if loc and not loc.get("data"):
+              r = call("POST", "/v1/betaAppLocalizations", {"data": {"type": "betaAppLocalizations",
+                  "attributes": {"locale": "en-US", "feedbackEmail": EMAIL,
+                      "description": "Compile Errors: Field Notes turns an iPhone into a field instrument. Twelve pending files, each one a real measurement of the room you are standing in."},
+                  "relationships": {"app": {"data": {"type": "apps", "id": APP}}}}})
+              print("localization created:", bool(r))
+          else:
+              print("localization exists")
+
+          # 4. beta review detail
+          rd = call("GET", "/v1/betaAppReviewDetails?filter[app]=%s" % APP)
+          detail = {"contactFirstName": "Xing", "contactLastName": "Li",
+                    "contactPhone": PHONE, "contactEmail": EMAIL,
+                    "demoAccountRequired": False,
+                    "notes": "No login required. The game only uses the microphone for real acoustic measurements; no network access, no accounts."}
+          if rd and rd.get("data"):
+              rid = rd["data"][0]["id"]
+              r = call("PATCH", "/v1/betaAppReviewDetails/%s" % rid, {"data": {"type": "betaAppReviewDetails", "id": rid, "attributes": detail}})
+              print("review detail updated:", bool(r))
+          else:
+              print("review detail missing, skipping")
+
+          # 5. external group with public link
+          group = None
+          groups = call("GET", "/v1/betaGroups?filter[app]=%s&limit=50" % APP)
+          if groups and groups.get("data"):
+              for g in groups["data"]:
+                  if g["attributes"].get("name") == "Field Notes Testers":
+                      group = g
+          if not group:
+              r = call("POST", "/v1/betaGroups", {"data": {"type": "betaGroups",
+                  "attributes": {"name": "Field Notes Testers"},
+                  "relationships": {"app": {"data": {"type": "apps", "id": APP}}}}})
+              if r and r.get("data"):
+                  group = r["data"]
+              print("group created:", bool(group))
+          else:
+              print("group exists:", group["id"])
+
+          if group:
+              gid = group["id"]
+              r = call("PATCH", "/v1/betaGroups/%s" % gid, {"data": {"type": "betaGroups", "id": gid,
+                  "attributes": {"publicLinkEnabled": True, "publicLinkLimitEnabled": False}}})
+              link = (r or {}).get("data", {}).get("attributes", {}).get("publicLink")
+              print("PUBLIC LINK:", link)
+
+              # 6. attach build
+              r = call("POST", "/v1/betaGroups/%s/relationships/builds" % gid,
+                       {"data": [{"type": "builds", "id": bid}]})
+              print("build attached:", r is not None)
+
+              # 7. tester
+              t = call("GET", "/v1/betaTesters?filter[email]=%s" % EMAIL)
+              if t and not t.get("data"):
+                  r = call("POST", "/v1/betaTesters", {"data": {"type": "betaTesters",
+                      "attributes": {"email": EMAIL, "firstName": "Xing", "lastName": "Li"},
+                      "relationships": {"betaGroups": {"data": [{"type": "betaGroups", "id": gid}]}}}})
+                  print("tester created:", bool(r))
+              else:
+                  r = call("POST", "/v1/betaGroups/%s/relationships/betaTesters" % gid,
+                           {"data": [{"type": "betaTesters", "id": t["data"][0]["id"]}]})
+                  print("tester attached:", r is not None)
+
+          # 8. beta review submission
+          s = call("GET", "/v1/betaAppReviewSubmissions?filter[build]=%s" % bid)
+          if s and not s.get("data"):
+              r = call("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
+                  "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
+              print("review submitted:", bool(r))
+          else:
+              print("review submission exists")
+
+          final = call("GET", "/v1/builds/%s" % bid)
+          if final and final.get("data"):
+              a = final["data"]["attributes"]
+              print("SUMMARY state=%s expired=%s encrypt=%s" % (a.get("processingState"),
+                    a.get("expired"), a.get("usesNonExemptEncryption")))
+          PY
