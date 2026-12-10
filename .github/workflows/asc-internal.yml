@@ -1,0 +1,137 @@
+name: ASC internal testing
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: "ASC app id"
+        required: false
+        default: "6845480602"
+
+permissions:
+  contents: read
+
+jobs:
+  internal:
+    name: Enable internal testers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: ${{ github.event.inputs.app_id }}
+
+    steps:
+      - name: Install deps
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: Prepare key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+          wc -c /tmp/AuthKey.p8
+
+      - name: Internal group + build attach + verbose review attempt
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID = os.environ["ASC_KEY_ID"]
+          ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None, show=700):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(),
+                           "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("HTTP", e.code, method, path, e.read().decode()[:show])
+                  return None
+
+          # --- current build
+          b = call("GET", "/v1/builds?filter[app]=%s&limit=5&sort=-uploadedDate" % APP)
+          build = None
+          if b and b.get("data"):
+              for item in b["data"]:
+                  print("build", item["id"], "v", item["attributes"].get("version"),
+                        "state", item["attributes"].get("processingState"),
+                        "expired", item["attributes"].get("expired"))
+                  if item["attributes"].get("processingState") == "VALID" and not build:
+                      build = item
+          if not build:
+              print("NO VALID BUILD")
+              raise SystemExit(1)
+          bid = build["id"]
+          print("USING BUILD", bid)
+
+          # --- existing beta review submission state
+          s = call("GET", "/v1/betaAppReviewSubmissions?filter[build]=%s" % bid)
+          print("review submissions:", json.dumps(s)[:400] if s else "request failed")
+
+          # --- list groups
+          groups = call("GET", "/v1/betaGroups?filter[app]=%s&limit=50" % APP)
+          internal = None
+          if groups and groups.get("data"):
+              for g in groups["data"]:
+                  a = g["attributes"]
+                  print("group", g["id"], "|", a.get("name"), "| internal=", a.get("isInternalGroup"),
+                        "| publicLink=", a.get("publicLink"))
+                  if a.get("isInternalGroup"):
+                      internal = g
+          else:
+              print("group list failed or empty")
+
+          if not internal:
+              r = call("POST", "/v1/betaGroups", {"data": {"type": "betaGroups",
+                  "attributes": {"name": "Field Notes Internal", "isInternalGroup": True},
+                  "relationships": {"app": {"data": {"type": "apps", "id": APP}}}}})
+              if r and r.get("data"):
+                  internal = r["data"]
+                  print("internal group created", internal["id"])
+              else:
+                  print("internal group create failed")
+
+          if internal:
+              gid = internal["id"]
+              r = call("POST", "/v1/betaGroups/%s/relationships/builds" % gid,
+                       {"data": [{"type": "builds", "id": bid}]})
+              print("build attached to internal:", r is not None, "gid=", gid)
+
+              # who is in the internal group
+              t = call("GET", "/v1/betaGroups/%s/betaTesters?limit=50" % gid)
+              print("internal testers:", json.dumps(t)[:600] if t else "failed")
+
+          # --- retry beta app review with verbose body
+          r = call("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
+              "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}}, show=2000)
+          print("review submit result:", "OK" if r is not None else "FAILED")
+
+          # --- beta review detail snapshot
+          rd = call("GET", "/v1/betaAppReviewDetails?filter[app]=%s" % APP)
+          print("review detail:", json.dumps(rd)[:800] if rd else "failed")
+
+          # --- final build state
+          final = call("GET", "/v1/builds/%s" % bid)
+          if final and final.get("data"):
+              a = final["data"]["attributes"]
+              print("SUMMARY state=%s expired=%s encrypt=%s betaReviewState=%s" % (
+                  a.get("processingState"), a.get("expired"),
+                  a.get("usesNonExemptEncryption"), json.dumps(a.get("betaReviewState"))))
+          PY
