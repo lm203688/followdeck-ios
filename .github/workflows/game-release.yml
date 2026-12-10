@@ -1,0 +1,179 @@
+name: Game release
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "inspect = read ASC state only; release = sign, archive and upload to TestFlight"
+        required: true
+        default: inspect
+        type: choice
+        options:
+          - inspect
+          - release
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Read App Store Connect state
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.inputs.action == 'inspect'
+    steps:
+      - name: List apps and bundle identifiers
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request
+          key = open('/tmp/AuthKey.p8').read()
+          now = int(time.time())
+          payload = {"iss": os.environ['ASC_ISSUER_ID'], "iat": now, "exp": now + 900,
+                     "aud": "appstoreconnect-v1"}
+          token = jwt.encode(payload, key, algorithm="ES256",
+                             headers={"kid": os.environ['ASC_KEY_ID'], "typ": "JWT"})
+
+          def get(path):
+              req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path,
+                                           headers={"Authorization": "Bearer " + token})
+              with urllib.request.urlopen(req) as r:
+                  return json.load(r)
+
+          apps = get("/v1/apps?limit=200&fields[apps]=name,bundleId,sku,primaryLocale")
+          print("APPS")
+          for a in apps.get("data", []):
+              print("  ", a["attributes"].get("bundleId"), "|", a["attributes"].get("name"), "|", a["attributes"].get("sku"))
+
+          ids = get("/v1/bundleIds?limit=200&fields[bundleIds]=identifier,name,platform")
+          print("BUNDLE IDS")
+          for b in ids.get("data", []):
+              print("  ", b["attributes"].get("identifier"), "|", b["attributes"].get("platform"))
+          PY
+
+  release:
+    name: Sign, archive and upload to TestFlight
+    runs-on: xcode-27
+    timeout-minutes: 60
+    if: github.event.inputs.action == 'release'
+    steps:
+      - name: Select newest usable Xcode
+        run: |
+          set -euo pipefail
+          chosen=""
+          for app in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -Vr); do
+            if [ -d "$app/Contents/Developer" ]; then chosen="$app"; break; fi
+          done
+          test -n "$chosen" || { echo "::error::No Xcode"; exit 1; }
+          echo "Selected: $chosen"
+          sudo xcode-select -s "$chosen/Contents/Developer"
+          xcodebuild -version
+
+      - name: Checkout the game
+        uses: actions/checkout@v4
+        with:
+          repository: lm203688/compile-errors
+          path: game
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if command -v xcodegen >/dev/null 2>&1; then xcodegen --version; exit 0; fi
+          if command -v brew >/dev/null 2>&1; then brew install xcodegen; exit 0; fi
+          mkdir -p "$RUNNER_TEMP/xcodegen" "$HOME/.local/bin"
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          bin=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
+          cp "$bin" "$HOME/.local/bin/xcodegen"; chmod +x "$HOME/.local/bin/xcodegen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare signing material
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+          DIST_CERT_P12: ${{ secrets.DIST_CERT_P12 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/private_keys"
+          echo "$ASC_KEY_CONTENT" > "$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          chmod 600 "$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+
+          echo "$DIST_CERT_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          KEYCHAIN="$RUNNER_TEMP/app-signing.keychain-db"
+          security create-keychain -p "$DIST_CERT_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$DIST_CERT_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/dist.p12" -P "$DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$DIST_CERT_PASSWORD" "$KEYCHAIN"
+          security list-keychain -d user -s "$KEYCHAIN"
+          security find-identity -v -p codesigning
+
+      - name: Archive with automatic provisioning
+        working-directory: game
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild archive \
+            -project CompileErrors.xcodeproj \
+            -scheme CompileErrors \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/FieldNotes.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM=98KA35Y747 \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION=1 \
+            > "$RUNNER_TEMP/archive.log" 2>&1 || { grep -n "error:" "$RUNNER_TEMP/archive.log" | head -30; tail -30 "$RUNNER_TEMP/archive.log"; exit 1; }
+          tail -5 "$RUNNER_TEMP/archive.log"
+
+      - name: Export IPA
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import plistlib
+          data = {
+              "method": "app-store-connect",
+              "teamID": "98KA35Y747",
+              "signingStyle": "automatic",
+              "uploadSymbols": True,
+              "destination": "export",
+          }
+          with open("/tmp/ExportOptions.plist", "wb") as f:
+              plistlib.dump(data, f)
+          PY
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/FieldNotes.xcarchive" \
+            -exportPath "$RUNNER_TEMP/ipa" \
+            -exportOptionsPlist /tmp/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          ls -lh "$RUNNER_TEMP/ipa"
+
+      - name: Upload to TestFlight
+        uses: apple-actions/upload-testflight-build@v1
+        with:
+          app-path: ${{ runner.temp }}/ipa/CompileErrors.ipa
+          issuer-id: ${{ secrets.ASC_ISSUER_ID }}
+          api-key-id: ${{ secrets.ASC_KEY_ID }}
+          api-private-key: ${{ secrets.ASC_KEY_CONTENT }}
