@@ -73,12 +73,18 @@ jobs:
               aid = ard["data"]["id"]
               attrs = {k: v for k, v in ard["data"]["attributes"].items() if k != "kidsAgeBand"}
               print("existing ageRating values:", {k: v for k, v in attrs.items() if v is not None})
+              ENUM_KEYS = {"ageRatingOverride", "ageRatingOverrideV2", "koreaAgeRatingOverride"}
+              SKIP_KEYS = {"gracRatingClassificationNumber", "developerAgeRatingInfoUrl"}
               clean = {}
               for k, v in attrs.items():
-                  if v is None:
+                  if k in SKIP_KEYS:
+                      continue
+                  if v is not None:
+                      clean[k] = v
+                  elif k in ENUM_KEYS:
                       clean[k] = "NONE"
                   else:
-                      clean[k] = v
+                      clean[k] = False
               r = call("PATCH", "/v1/ageRatingDeclarations/%s" % aid,
                        {"data": {"type": "ageRatingDeclarations", "id": aid, "attributes": clean}})
               print("age rating patched:", r is not None)
