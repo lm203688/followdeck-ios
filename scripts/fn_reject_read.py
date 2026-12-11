@@ -7,14 +7,16 @@ def tok():
     n=int(time.time())
     return jwt.encode({"iss":os.environ["ASC_ISSUER_ID"],"iat":n,"exp":n+780,"aud":"appstoreconnect-v1"},
         pathlib.Path("/tmp/AuthKey.p8").read_text(),algorithm="ES256",headers={"kid":os.environ["ASC_KEY_ID"],"typ":"JWT"})
-def call(m,p,b=None):
+def call(m,p,b=None,quiet=False):
     d=json.dumps(b).encode() if b is not None else None
     r=urllib.request.Request(BASE+p,data=d,method=m,headers={"Authorization":"Bearer "+tok(),"Content-Type":"application/json"})
     try:
         with urllib.request.urlopen(r) as x:
             raw=x.read().decode(); return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as e:
-        return {"__error":e.code,"__detail":e.read().decode()[:500]}
+        detail=e.read().decode()
+        if not quiet: print("HTTP",e.code,m,p,detail[:300])
+        return {"__error":e.code,"__detail":detail}
 app=call("GET","/v1/apps/%s" % APP, quiet=True)
 if "__error" in app:
     app=call("GET","/v1/apps?filter[bundleId]=com.lixing.compileerrors")["data"][0]["id"]
