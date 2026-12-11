@@ -1,0 +1,116 @@
+name: ASC beta info fill + review retry
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fill:
+    name: Fill beta app information then submit for review
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+
+    steps:
+      - name: deps
+        run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+
+      - name: fill
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID = os.environ["ASC_KEY_ID"]; ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None, show=900):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("!! HTTP", e.code, method, path, e.read().decode()[:show])
+                  return None
+
+          # ---- 1. beta app localizations ----
+          bl = call("GET", "/v1/apps/%s/betaAppLocalizations?limit=10" % APP)
+          print("BETA LOC COUNT:", len(bl["data"]) if bl else "err")
+          loc_id = None
+          if bl and bl.get("data"):
+              for x in bl["data"]:
+                  print("  loc", x["id"], json.dumps(x["attributes"])[:500])
+                  if x["attributes"].get("locale") == "en-US":
+                      loc_id = x["id"]
+          if loc_id:
+              r = call("PATCH", "/v1/betaAppLocalizations/%s" % loc_id, {"data": {
+                  "type": "betaAppLocalizations", "id": loc_id,
+                  "attributes": {
+                      "description": "Compile Errors: Field Notes turns your iPhone into a field instrument. Measure distance to a surface with the speaker and microphone, excite cavity resonances, read sound pressure levels and time reverberation decay to close twelve narrative case files.",
+                      "feedbackEmail": "463102527@qq.com"
+                  }}})
+              print("PATCH betaAppLocalization:", "ok" if r is not None else "failed")
+          else:
+              print("NO en-US betaAppLocalization")
+
+          # ---- 2. beta app review detail ----
+          d = call("GET", "/v1/apps/%s/betaAppReviewDetail" % APP)
+          if d and d.get("data"):
+              print("REVIEW DETAIL:", json.dumps(d["data"]["attributes"])[:600])
+              did = d["data"]["id"]
+              r = call("PATCH", "/v1/betaAppReviewDetails/%s" % did, {"data": {
+                  "type": "betaAppReviewDetails", "id": did,
+                  "attributes": {
+                      "notes": "The app measures with the built-in speaker and microphone plus the motion sensors. No account, no login, no data collection, no in-app purchases. Open the app, tap Continue on the prologue, then pick the first file. Each level shows its own hint and a Pulse button that plays the stimulus tone; no external hardware is needed, and on a device without a working speaker the level can still be closed with the Skip option. Reviewers can complete all twelve files in under ten minutes."
+                  }}})
+              print("PATCH review notes:", "ok" if r is not None else "failed")
+          else:
+              print("NO review detail")
+
+          # ---- 3. beta groups ----
+          g = call("GET", "/v1/betaGroups?filter[app]=%s&limit=20" % APP)
+          if g and g.get("data"):
+              for x in g["data"]:
+                  print("GROUP", x["id"], json.dumps(x["attributes"])[:400])
+
+          # ---- 4. build state ----
+          b = call("GET", "/v1/builds?filter[app]=%s&limit=3&sort=-uploadedDate" % APP)
+          build = next((x for x in b["data"] if x["attributes"].get("processingState") == "VALID"), None) if b else None
+          if not build:
+              print("NO VALID BUILD"); raise SystemExit(0)
+          bid = build["id"]
+          print("BUILD", bid, "betaReviewState:", build["attributes"].get("betaReviewState"))
+
+          s = call("GET", "/v1/betaAppReviewSubmissions?filter[build]=%s" % bid)
+          if s and s.get("data"):
+              print("SUBMISSION EXISTS:", json.dumps(s["data"][0]["attributes"])[:400])
+              raise SystemExit(0)
+
+          r = call("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
+              "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
+          print("SUBMIT:", "OK " + json.dumps(r)[:300] if r is not None else "STILL FAILING")
+          f = call("GET", "/v1/builds/%s" % bid)
+          print("final betaReviewState:", json.dumps(f["data"]["attributes"].get("betaReviewState")) if f else "?")
+          PY
