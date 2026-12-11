@@ -93,13 +93,13 @@ jobs:
                   "contactPhone":"+8613800000000","contactEmail":"463102527@qq.com",
                   "demoAccountRequired":False,
                   "notes":"No account or login is required. Open the app, tap Continue on the prologue, then tap the first file. Every level has an on-screen hint and a Pulse button that plays the stimulus tone using the built-in speaker; the microphone measures the response. No external hardware, no in-app purchases, no data collection. All twelve files can be completed in under ten minutes. Works offline."},
-                 "relationships":{"appStoreVersion":{"data":{"type":"appStoreVersions","id":vid}}}}}
+                 "relationships":{"appStoreVersion":{"data":{"type":"appStoreVersions","id":vid}}}}})
               show("create reviewDetail",s,r,600)
 
           # D. submit version for review
           s,r=call("POST","/v1/appStoreVersionSubmissions",
             {"data":{"type":"appStoreVersionSubmissions",
-             "relationships":{"appStoreVersion":{"data":{"type":"appStoreVersions","id":vid}}}}}
+             "relationships":{"appStoreVersion":{"data":{"type":"appStoreVersions","id":vid}}}}})
           show("SUBMIT version",s,r,900)
 
           # E. re-read state
