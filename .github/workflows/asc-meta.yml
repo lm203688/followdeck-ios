@@ -60,6 +60,21 @@ jobs:
                   print("!! HTTP", e.code, method, path, e.read().decode()[:show])
                   return None
 
+          def raw_call(method, path, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return ("ok", json.loads(raw) if raw.strip() else {})
+              except urllib.error.HTTPError as e:
+                  txt = e.read().decode()
+                  try:
+                      return (e.code, json.loads(txt))
+                  except Exception:
+                      return (e.code, {"errors": [{"detail": txt[:300]}]})
+
           # app info
           ai = call("GET", "/v1/apps/%s/appInfos?limit=5" % APP)
           info_id = ai["data"][0]["id"] if ai and ai.get("data") else None
@@ -67,30 +82,41 @@ jobs:
           if not info_id:
               raise SystemExit(1)
 
-          # age rating declaration
+          # age rating declaration - converge on correct value types
           ard = call("GET", "/v1/appInfos/%s/ageRatingDeclaration" % info_id)
           if ard and ard.get("data"):
               aid = ard["data"]["id"]
-              attrs = {k: v for k, v in ard["data"]["attributes"].items() if k != "kidsAgeBand"}
-              print("existing ageRating values:", {k: v for k, v in attrs.items() if v is not None})
-              ENUM_KEYS = {"ageRatingOverride", "ageRatingOverrideV2", "koreaAgeRatingOverride"}
-              SKIP_KEYS = {"gracRatingClassificationNumber", "developerAgeRatingInfoUrl"}
-              clean = {}
-              for k, v in attrs.items():
-                  if k in SKIP_KEYS:
-                      continue
-                  if v is not None:
-                      clean[k] = v
-                  elif k in ENUM_KEYS:
-                      clean[k] = "NONE"
-                  else:
-                      clean[k] = False
-              r = call("PATCH", "/v1/ageRatingDeclarations/%s" % aid,
-                       {"data": {"type": "ageRatingDeclarations", "id": aid, "attributes": clean}})
-              print("age rating patched:", r is not None)
-              if r:
-                  a = r["data"]["attributes"]
-                  print("ageRating after:", {k: a[k] for k in ("ageRatingOverride","kidsAgeBand") if k in a})
+              attrs = {k: v for k, v in ard["data"]["attributes"].items()
+                       if k not in ("kidsAgeBand", "gracRatingClassificationNumber", "developerAgeRatingInfoUrl")}
+              vals = dict(attrs)
+              for k, v in list(vals.items()):
+                  if v is None:
+                      vals[k] = False
+              ok = False
+              for attempt in range(8):
+                  out = raw_call("PATCH", "/v1/ageRatingDeclarations/%s" % aid,
+                                 {"data": {"type": "ageRatingDeclarations", "id": aid, "attributes": vals}})
+                  if isinstance(out, tuple) and out[0] == "ok":
+                      ok = True
+                      print("age rating patched on attempt", attempt + 1)
+                      break
+                  code, body = out
+                  flipped = 0
+                  for e in body.get("errors", []):
+                      ptr = e.get("source", {}).get("pointer", "")
+                      if not ptr.startswith("/data/attributes/"):
+                          continue
+                      key = ptr.split("/")[-1]
+                      d = e.get("detail", "")
+                      if "Expected a STRING" in d:
+                          vals[key] = "NONE"; flipped += 1
+                      elif "Expected a BOOLEAN" in d:
+                          vals[key] = False; flipped += 1
+                  print("attempt", attempt + 1, "HTTP", code, "flipped", flipped,
+                        [e.get("detail", "")[:60] for e in body.get("errors", [])][:2])
+                  if not flipped:
+                      break
+              print("age rating patched:", ok)
           else:
               print("no age rating declaration found")
 
