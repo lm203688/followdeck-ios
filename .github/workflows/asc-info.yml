@@ -1,0 +1,96 @@
+name: ASC app info links
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  info:
+    name: Fill privacy policy and support links
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+
+    steps:
+      - name: deps
+        run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+
+      - name: fill
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID = os.environ["ASC_KEY_ID"]; ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]
+          BASE = "https://api.appstoreconnect.apple.com"
+          SITE = "https://lm203688.github.io/compile-errors"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None, show=800):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("!! HTTP", e.code, method, path, e.read().decode()[:show])
+                  return None
+
+          ai = call("GET", "/v1/apps/%s/appInfos?limit=5" % APP)
+          aid = ai["data"][0]["id"] if ai and ai.get("data") else None
+          print("appInfo", aid)
+          locs = call("GET", "/v1/appInfos/%s/appInfoLocalizations?limit=20" % aid) if aid else None
+          loc = None
+          for x in (locs.get("data", []) if locs else []):
+              print("infoLoc", x["id"], x["attributes"].get("locale"), x["attributes"].get("name"), "|sub:", x["attributes"].get("subtitle"))
+              if x["attributes"].get("locale") == "en-US":
+                  loc = x["id"]
+          if loc:
+              r = call("PATCH", "/v1/appInfoLocalizations/%s" % loc, {"data": {
+                  "type": "appInfoLocalizations", "id": loc,
+                  "attributes": {"privacyPolicyUrl": SITE + "/privacy.html",
+                                 "subtitle": "Twelve files. Your iPhone is the instrument."}}})
+              print("PATCH info:", "ok" if r is not None else "failed")
+          else:
+              print("NO en-US appInfoLocalization")
+
+          v = call("GET", "/v1/apps/%s/appStoreVersions?filter[platform]=IOS&limit=5" % APP)
+          ver = next((x["id"] for x in (v.get("data", []) if v else []) if x["attributes"].get("versionString") == "1.0"), None)
+          if ver:
+              vl = call("GET", "/v1/appStoreVersions/%s/appStoreVersionLocalizations?limit=20" % ver)
+              for x in (vl.get("data", []) if vl else []):
+                  if x["attributes"].get("locale") == "en-US":
+                      r = call("PATCH", "/v1/appStoreVersionLocalizations/%s" % x["id"], {"data": {
+                          "type": "appStoreVersionLocalizations", "id": x["id"],
+                          "attributes": {"supportUrl": SITE, "marketingUrl": SITE}}})
+                      print("PATCH version loc urls:", "ok" if r is not None else "failed")
+
+              sets = call("GET", "/v1/appStoreVersions/%s/appStoreVersionLocalizations?limit=20&include=appScreenshotSets" % ver)
+              for inc in (sets.get("included", []) if sets else []):
+                  print("SET", inc["attributes"].get("screenshotDisplayType"), inc["id"])
+                  ss = call("GET", "/v1/appScreenshotSets/%s/appScreenshots?limit=20" % inc["id"])
+                  for s in (ss.get("data", []) if ss else []):
+                      a = s["attributes"]
+                      print("   shot", a.get("fileName"), "state", (a.get("assetDeliveryState") or {}).get("state"),
+                            "errors", (a.get("assetDeliveryState") or {}).get("errors"))
+          PY
