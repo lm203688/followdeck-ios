@@ -1,0 +1,110 @@
+name: ASC store submit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    name: Fill app info links and submit version for review
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+      PRIVACY: "https://lm203688.github.io/compile-errors/privacy.html"
+      SITE: "https://lm203688.github.io/compile-errors/"
+
+    steps:
+      - run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+      - run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+      - run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID=os.environ["ASC_KEY_ID"]; ISS=os.environ["ASC_ISSUER_ID"]
+          KEY=pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP=os.environ["APP_ID"]; PRIV=os.environ["PRIVACY"]; SITE=os.environ["SITE"]
+          BASE="https://api.appstoreconnect.apple.com"
+
+          def tok():
+              n=int(time.time())
+              return jwt.encode({"iss":ISS,"iat":n,"exp":n+780,"aud":"appstoreconnect-v1"},
+                  KEY, algorithm="ES256", headers={"kid":KID,"typ":"JWT"})
+
+          def call(m,p,b=None):
+              d=json.dumps(b).encode() if b is not None else None
+              r=urllib.request.Request(BASE+p,data=d,method=m,
+                  headers={"Authorization":"Bearer "+tok(),"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(r) as h:
+                      raw=h.read().decode(); return h.status,(json.loads(raw) if raw.strip() else {})
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode()[:900]
+
+          def show(tag,s,r,n=300):
+              print(">>",tag,s,(json.dumps(r)[:n] if isinstance(r,dict) else str(r)[:n]))
+
+          # A. app infos
+          s,ai=call("GET","/v1/apps/%s/appInfos" % APP); show("appInfos",s,ai)
+          if isinstance(ai,dict) and ai.get("data"):
+              for inf in ai["data"]:
+                  iid=inf["id"]
+                  s,ls=call("GET","/v1/appInfos/%s/appInfoLocalizations" % iid); show("appInfoLoc",s,ls,600)
+                  if isinstance(ls,dict) and ls.get("data"):
+                      for loc in ls["data"]:
+                          lc=loc["attributes"].get("locale")
+                          if lc and lc.startswith("en"):
+                              s,r=call("PATCH","/v1/appInfoLocalizations/%s" % loc["id"],
+                                {"data":{"type":"appInfoLocalizations","id":loc["id"],
+                                 "attributes":{"privacyPolicyUrl":PRIV}}})
+                              show("patch privacy",s,r,250)
+
+          # B. version
+          s,v=call("GET","/v1/apps/%s/appStoreVersions" % APP)
+          vid=None
+          if isinstance(v,dict) and v.get("data"):
+              for x in v["data"]:
+                  if x["attributes"].get("versionString")=="1.0":
+                      vid=x["id"]; show("version",s,x,600)
+          if not vid:
+              print("!! no version 1.0"); raise SystemExit(0)
+
+          # content rights declaration
+          s,r=call("PATCH","/v1/appStoreVersions/%s" % vid,
+              {"data":{"type":"appStoreVersions","id":vid,
+               "attributes":{"contentRightsDeclaration":"DOES_NOT_USE_THIRD_PARTY_CONTENT"}}})
+          show("patch contentRights",s,r,200)
+
+          # C. review detail
+          s,rd=call("GET","/v1/appStoreVersions/%s/appStoreReviewDetail" % vid); show("reviewDetail",s,rd,800)
+          has_rd = isinstance(rd,dict) and rd.get("data")
+          if not has_rd:
+              s,r=call("POST","/v1/appStoreReviewDetails",
+                {"data":{"type":"appStoreReviewDetails",
+                 "attributes":{"contactFirstName":"Xing","contactLastName":"Li",
+                  "contactPhone":"+8613800000000","contactEmail":"463102527@qq.com",
+                  "demoAccountRequired":False,
+                  "notes":"No account or login is required. Open the app, tap Continue on the prologue, then tap the first file. Every level has an on-screen hint and a Pulse button that plays the stimulus tone using the built-in speaker; the microphone measures the response. No external hardware, no in-app purchases, no data collection. All twelve files can be completed in under ten minutes. Works offline."},
+                 "relationships":{"appStoreVersion":{"data":{"type":"appStoreVersions","id":vid}}}})
+              show("create reviewDetail",s,r,600)
+
+          # D. submit version for review
+          s,r=call("POST","/v1/appStoreVersionSubmissions",
+            {"data":{"type":"appStoreVersionSubmissions",
+             "relationships":{"appStoreVersion":{"data":{"type":"appStoreVersions","id":vid}}}})
+          show("SUBMIT version",s,r,900)
+
+          # E. re-read state
+          s,r=call("GET","/v1/apps/%s/appStoreVersions" % APP)
+          if isinstance(r,dict) and r.get("data"):
+              for x in r["data"]:
+                  print("state now:", x["attributes"].get("versionString"), x["attributes"].get("appStoreState"))
+          PY
