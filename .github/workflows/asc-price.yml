@@ -1,0 +1,73 @@
+name: ASC price and usage probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+
+    steps:
+      - run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+      - run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+      - run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+          KID=os.environ["ASC_KEY_ID"]; ISS=os.environ["ASC_ISSUER_ID"]
+          KEY=pathlib.Path("/tmp/AuthKey.p8").read_text(); APP=os.environ["APP_ID"]
+          BASE="https://api.appstoreconnect.apple.com"
+          def tok():
+              n=int(time.time())
+              return jwt.encode({"iss":ISS,"iat":n,"exp":n+780,"aud":"appstoreconnect-v1"},
+                  KEY, algorithm="ES256", headers={"kid":KID,"typ":"JWT"})
+          def call(m,p,b=None):
+              d=json.dumps(b).encode() if b is not None else None
+              r=urllib.request.Request(BASE+p,data=d,method=m,
+                  headers={"Authorization":"Bearer "+tok(),"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(r) as h: return h.status,h.read().decode()
+              except urllib.error.HTTPError as e: return e.code,e.read().decode()
+
+          s,body=call("GET","/v1/apps/%s/appPricePoints?filter[territory]=USA&limit=200" % APP)
+          pts=[]; 
+          if s==200:
+              for x in json.loads(body)["data"]:
+                  a=x["attributes"]
+                  pts.append((a.get("customerPrice"), x["id"]))
+          print("points",len(pts))
+          target=[p for p in pts if p[0]=="3.99"]
+          print("3.99 ->", target[:2])
+
+          if target:
+              pid=target[0][1]
+              payload={
+                "data":{"type":"appPriceSchedules",
+                  "relationships":{
+                    "app":{"data":{"type":"apps","id":APP}},
+                    "baseTerritory":{"data":{"type":"territories","id":"USA"}},
+                    "manualPrices":{"data":[{"type":"appPrices","id":"${p1}"}]}}},
+                "included":[{"type":"appPrices","id":"${p1}",
+                  "relationships":{"appPricePoint":{"data":{"type":"appPricePoints","id":pid}}}}]}
+              s,body=call("POST","/v1/appPriceSchedules",payload)
+              print("SET PRICE",s,body[:600].replace("\n"," "))
+          s,body=call("GET","/v1/apps/%s/appPriceSchedule" % APP)
+          print("schedule now",s,body[:400].replace("\n"," "))
+
+          for p in ["/v2/appDataUsages?filter[app]=%s" % APP,
+                    "/v1/apps/%s/appDataUsages" % APP,
+                    "/v1/apps/%s/dataUsages" % APP,
+                    "/v1/appDataUsagesV2?filter[app]=%s" % APP]:
+              s,body=call("GET",p); print("probe",p,s,body[:180].replace("\n"," "))
+          PY
