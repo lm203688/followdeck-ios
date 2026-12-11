@@ -1,0 +1,98 @@
+name: ASC review submit v2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    name: Review submissions API
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+      VID: "ee1d009f-33e3-431e-a993-1c2b6bbc5db6"
+
+    steps:
+      - run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+      - run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+      - run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib, sys
+
+          KID=os.environ["ASC_KEY_ID"]; ISS=os.environ["ASC_ISSUER_ID"]
+          KEY=pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP=os.environ["APP_ID"]; VID=os.environ["VID"]
+          BASE="https://api.appstoreconnect.apple.com"
+
+          def tok():
+              n=int(time.time())
+              return jwt.encode({"iss":ISS,"iat":n,"exp":n+780,"aud":"appstoreconnect-v1"},
+                  KEY, algorithm="ES256", headers={"kid":KID,"typ":"JWT"})
+
+          def call(m,p,b=None):
+              d=json.dumps(b).encode() if b is not None else None
+              r=urllib.request.Request(BASE+p,data=d,method=m,
+                  headers={"Authorization":"Bearer "+tok(),"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(r) as h:
+                      raw=h.read().decode(); return h.status,(json.loads(raw) if raw.strip() else {})
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode()[:1200]
+
+          def show(tag,s,r,n=400):
+              print(">>",tag,s,(json.dumps(r)[:n] if isinstance(r,dict) else str(r)[:n]))
+
+          # 0. existing submissions
+          s,r=call("GET","/v1/reviewSubmissions?filter[app]=%s" % APP); show("existing reviewSubmissions",s,r,600)
+
+          # 1. create a review submission
+          payload={"data":{"type":"reviewSubmissions",
+                   "attributes":{"platform":"IOS"},
+                   "relationships":{"app":{"data":{"type":"apps","id":APP}}}}}
+          s,r=call("POST","/v1/reviewSubmissions",payload)
+          show("create reviewSubmission",s,r,800)
+          RS=None
+          if isinstance(r,dict) and r.get("data"):
+              RS=r["data"]["id"]
+
+          # fallback: reuse an existing draft
+          if not RS:
+              s,e=call("GET","/v1/reviewSubmissions?filter[app]=%s" % APP)
+              if isinstance(e,dict) and e.get("data"):
+                  for x in e["data"]:
+                      if not x["attributes"].get("submitted"):
+                          RS=x["id"]; print(">> reuse draft", RS)
+                          break
+
+          if not RS:
+              print("!! cannot obtain a review submission"); sys.exit(0)
+
+          # 2. attach the version as an item
+          item={"data":{"type":"reviewSubmissionItems",
+                  "relationships":{
+                    "reviewSubmission":{"data":{"type":"reviewSubmissions","id":RS}},
+                    "appStoreVersion":{"data":{"type":"appStoreVersions","id":VID}}}}}
+          s,r=call("POST","/v1/reviewSubmissionItems",item)
+          show("create item",s,r,700)
+
+          # 3. submit
+          s,r=call("PATCH","/v1/reviewSubmissions/%s" % RS,
+              {"data":{"type":"reviewSubmissions","id":RS,"attributes":{"submitted":True}}})
+          show("SUBMIT",s,r,900)
+
+          # 4. verify
+          s,r=call("GET","/v1/reviewSubmissions/%s" % RS); show("submission state",s,r,600)
+          s,r=call("GET","/v1/apps/%s/appStoreVersions" % APP)
+          if isinstance(r,dict) and r.get("data"):
+              for x in r["data"]:
+                  print("state now:", x["attributes"].get("versionString"), x["attributes"].get("appStoreState"))
+          PY
