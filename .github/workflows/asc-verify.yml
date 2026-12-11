@@ -83,4 +83,17 @@ jobs:
 
           br = call("GET", "/v1/apps/%s/betaAppReviewDetail" % APP)
           print("betaAppReviewDetail link:", json.dumps(br)[:300] if br else "fail")
+
+          bb = call("GET", "/v1/builds?filter[app]=%s&limit=5&sort=-uploadedDate" % APP)
+          for x in (bb.get("data", []) if bb else []):
+              bid = x["id"]
+              print("BUILD", bid[:8], "ver", x["attributes"].get("version"),
+                    "proc", x["attributes"].get("processingState"),
+                    "expired", x["attributes"].get("expired"),
+                    "betaReviewState", x["attributes"].get("betaReviewState"))
+              d = call("GET", "/v1/builds/%s/buildBetaDetail" % bid)
+              if d and d.get("data"):
+                  print("   buildBetaDetail:", json.dumps(d["data"]["attributes"]))
+              else:
+                  print("   buildBetaDetail: fail")
           PY
