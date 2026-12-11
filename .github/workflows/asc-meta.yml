@@ -87,7 +87,9 @@ jobs:
           if ard and ard.get("data"):
               aid = ard["data"]["id"]
               attrs = {k: v for k, v in ard["data"]["attributes"].items()
-                       if k not in ("kidsAgeBand", "gracRatingClassificationNumber", "developerAgeRatingInfoUrl")}
+                       if k not in ("kidsAgeBand", "gracRatingClassificationNumber",
+                                    "developerAgeRatingInfoUrl", "ageRatingOverride",
+                                    "ageRatingOverrideV2", "koreaAgeRatingOverride")}
               vals = dict(attrs)
               for k, v in list(vals.items()):
                   if v is None:
