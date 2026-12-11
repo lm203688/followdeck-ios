@@ -1,0 +1,174 @@
+name: ASC listing (text + screenshots)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  listing:
+    name: Fill version localization and upload screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: deps
+        run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+
+      - name: fill
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib, hashlib
+
+          KID = os.environ["ASC_KEY_ID"]; ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None, show=900):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("!! HTTP", e.code, method, path, e.read().decode()[:show])
+                  return None
+
+          DESC = ("Compile Errors: Field Notes is a measurement puzzle game. Your iPhone is the instrument: "
+                  "the speaker emits a pulse, the microphone listens, and the numbers on screen are real. "
+                  "Twelve case files are waiting, each one a room you have to read like a page.\n\n"
+                  "MEASURE, DON'T GUESS\n"
+                  "Every level asks for a physical quantity — distance to a surface, the resonant frequency of a cavity, "
+                  "sound pressure level, or the reverberation time of a space. There is no simulated physics. If the reading is wrong, "
+                  "the room is telling you something.\n\n"
+                  "TWELVE FILES, ONE STORY\n"
+                  "The archive begins in Constantinople in 1453 and ends somewhere much stranger. Each closed file unlocks a page of "
+                  "the field log, a fragment of an argument about what a measurement can and cannot prove.\n\n"
+                  "BUILT FOR QUIET ROOMS\n"
+                  "No account, no network, no ads, no in-app purchases. Works offline. One purchase, the whole volume.\n\n"
+                  "HOW IT WORKS\n"
+                  "1. Read the brief and the hint.\n"
+                  "2. Tap Pulse to emit the stimulus tone.\n"
+                  "3. Move the phone, cup it, or stay still, and watch the reading settle.\n"
+                  "4. Enter the value, close the file, read what it unlocks.\n\n"
+                  "Volume I · Sound contains all twelve files. Volume II · Light is coming as a free content update.")
+
+          KEYWORDS = "measurement,puzzle,acoustic,physics,sensor,experiment,story,offline,single player,atmospheric"
+
+          v = call("GET", "/v1/apps/%s/appStoreVersions?filter[platform]=IOS&limit=5" % APP)
+          ver = None
+          for x in (v.get("data", []) if v else []):
+              print("VERSION", x["id"], x["attributes"].get("versionString"), x["attributes"].get("appStoreState"))
+              if x["attributes"].get("versionString") == "1.0":
+                  ver = x["id"]
+          if not ver:
+              print("NO VERSION"); raise SystemExit(1)
+
+          locs = call("GET", "/v1/appStoreVersions/%s/appStoreVersionLocalizations?limit=20" % ver)
+          loc = None
+          for x in (locs.get("data", []) if locs else []):
+              print("LOC", x["id"], x["attributes"].get("locale"))
+              if x["attributes"].get("locale") == "en-US":
+                  loc = x["id"]
+          attrs = {
+              "description": DESC,
+              "keywords": KEYWORDS,
+              "supportUrl": "https://github.com/lm203688/compile-errors",
+              "marketingUrl": "https://github.com/lm203688/compile-errors",
+              "promotionalText": "Twelve case files. Your iPhone is the instrument. One purchase, no ads, works offline.",
+          }
+          if loc:
+              r = call("PATCH", "/v1/appStoreVersionLocalizations/%s" % loc, {"data": {
+                  "type": "appStoreVersionLocalizations", "id": loc, "attributes": attrs}})
+              print("PATCH text:", "ok" if r is not None else "failed")
+          else:
+              body = {"data": {"type": "appStoreVersionLocalizations",
+                               "attributes": dict(attrs, locale="en-US"),
+                               "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": ver}}}}}
+              r = call("POST", "/v1/appStoreVersionLocalizations", body)
+              print("CREATE text:", "ok" if r is not None else "failed")
+              if r:
+                  loc = r["data"]["id"]
+          if not loc:
+              print("NO LOCALIZATION"); raise SystemExit(1)
+
+          # ---- screenshots ----
+          sets = call("GET", "/v1/appStoreVersionLocalizations/%s/appScreenshotSets?limit=20" % loc)
+          have = {s["attributes"].get("screenshotDisplayType"): s["id"] for s in (sets.get("data", []) if sets else [])}
+          print("SETS:", have)
+
+          def set_for(display_type):
+              if display_type in have:
+                  return have[display_type]
+              r = call("POST", "/v1/appScreenshotSets", {"data": {"type": "appScreenshotSets",
+                  "attributes": {"screenshotDisplayType": display_type},
+                  "relationships": {"appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": loc}}}}})
+              return r["data"]["id"] if r else None
+
+          def upload(folder, display_type):
+              sid = set_for(display_type)
+              if not sid:
+                  print("no set for", display_type); return
+              existing = call("GET", "/v1/appScreenshotSets/%s/appScreenshots?limit=20" % sid)
+              names = {x["attributes"].get("fileName") for x in (existing.get("data", []) if existing else [])}
+              files = sorted(pathlib.Path(folder).glob("*.png"))
+              # order: prologue, home, level, archive
+              order = ["prologue", "home", "level", "archive"]
+              files.sort(key=lambda p: order.index(p.stem) if p.stem in order else 99)
+              for f in files:
+                  if f.name in names:
+                      print("  skip existing", f.name); continue
+                  blob = f.read_bytes()
+                  r = call("POST", "/v1/appScreenshots", {"data": {"type": "appScreenshots",
+                      "attributes": {"fileSize": len(blob), "fileName": f.name},
+                      "relationships": {"appScreenshotSet": {"data": {"type": "appScreenshotSets", "id": sid}}}}})
+                  if not r:
+                      print("  create failed", f.name); continue
+                  img = r["data"]
+                  ops = img["attributes"].get("uploadOperations") or []
+                  ok = True
+                  for op in ops:
+                      off = op.get("offset", 0); ln = op.get("length", len(blob))
+                      req = urllib.request.Request(op["url"], data=blob[off:off+ln], method=op.get("method", "PUT"))
+                      for h in op.get("requestHeaders", []):
+                          req.add_header(h["name"], h["value"])
+                      try:
+                          urllib.request.urlopen(req).read()
+                      except urllib.error.HTTPError as e:
+                          print("  upload chunk failed", f.name, e.code, e.read()[:200]); ok = False
+                  if not ok:
+                      continue
+                  rr = call("PATCH", "/v1/appScreenshots/%s" % img["id"], {"data": {"type": "appScreenshots",
+                      "id": img["id"], "attributes": {"uploaded": True,
+                      "sourceFileChecksum": hashlib.md5(blob).hexdigest()}}})
+                  print("  uploaded", f.name, "ok" if rr is not None else "patch failed")
+
+          upload("assets/iphone", "APP_IPHONE_65")
+          upload("assets/ipad", "APP_IPAD_PRO_3GEN_129")
+
+          final = call("GET", "/v1/appStoreVersionLocalizations/%s/appScreenshotSets?limit=20&include=appScreenshots" % loc)
+          print("FINAL SETS:", json.dumps(final)[:1200] if final else "fail")
+          PY
