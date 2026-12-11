@@ -1,0 +1,62 @@
+name: ASC reveal error
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reveal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+      VID: "ee1d009f-33e3-431e-a993-1c2b6bbc5db6"
+      RS: "fe6f2c0b-6711-44a6-9650-de66f0e065db"
+
+    steps:
+      - run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+      - run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+
+      - name: reveal
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID=os.environ["ASC_KEY_ID"]; ISS=os.environ["ASC_ISSUER_ID"]
+          KEY=pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP=os.environ["APP_ID"]; VID=os.environ["VID"]; RS=os.environ["RS"]
+          BASE="https://api.appstoreconnect.apple.com"
+
+          def tok():
+              n=int(time.time())
+              return jwt.encode({"iss":ISS,"iat":n,"exp":n+780,"aud":"appstoreconnect-v1"},
+                  KEY, algorithm="ES256", headers={"kid":KID,"typ":"JWT"})
+
+          def call(m,p,b=None):
+              d=json.dumps(b).encode() if b is not None else None
+              r=urllib.request.Request(BASE+p,data=d,method=m,
+                  headers={"Authorization":"Bearer "+tok(),"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(r) as h:
+                      return h.status, h.read().decode()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode()
+
+          item={"data":{"type":"reviewSubmissionItems","relationships":{
+                   "reviewSubmission":{"data":{"type":"reviewSubmissions","id":RS}},
+                   "appStoreVersion":{"data":{"type":"appStoreVersions","id":VID}}}}}
+          s,body=call("POST","/v1/reviewSubmissionItems",item)
+          print("ITEM STATUS",s)
+          print(body)
+
+          s,body=call("GET","/v1/appInfos/%s" % APP)
+          print("APPINFO",s,body[:1500])
+          PY
