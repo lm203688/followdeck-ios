@@ -69,7 +69,7 @@ jobs:
               r = call("PATCH", "/v1/appInfoLocalizations/%s" % loc, {"data": {
                   "type": "appInfoLocalizations", "id": loc,
                   "attributes": {"privacyPolicyUrl": SITE + "/privacy.html",
-                                 "subtitle": "Twelve files. Your iPhone is the instrument."}}})
+                                 "subtitle": "Your iPhone is the instrument"}}})
               print("PATCH info:", "ok" if r is not None else "failed")
           else:
               print("NO en-US appInfoLocalization")
