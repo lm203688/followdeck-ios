@@ -29,7 +29,9 @@ ver = [v for v in call("GET", "/v1/apps/%s/appStoreVersions" % APP)["data"] if v
 vid = ver["id"]
 print("version", vid, ver["attributes"]["appStoreState"])
 
-it = call("POST", "/v1/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems",
-          "relationships": {"reviewSubmission": {"data": {"type": "reviewSubmissions", "id": NEW}},
-                            "appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}})
-print("ADD TO NEW ->", json.dumps(it)[:3000])
+body = {"data": {"type": "reviewSubmissionItems"}}
+body["data"]["relationships"] = {}
+body["data"]["relationships"]["reviewSubmission"] = {"data": {"type": "reviewSubmissions", "id": NEW}}
+body["data"]["relationships"]["appStoreVersion"] = {"data": {"type": "appStoreVersions", "id": vid}}
+it = call("POST", "/v1/reviewSubmissionItems", body)
+print("ADD TO NEW ->", json.dumps(it))
