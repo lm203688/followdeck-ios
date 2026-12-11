@@ -1,0 +1,115 @@
+name: ASC screenshot set fix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fix:
+    name: Rebuild the iPhone screenshot set at the right display type
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: deps
+        run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography pillow
+
+      - name: key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+
+      - name: fix
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib, hashlib
+
+          KID = os.environ["ASC_KEY_ID"]; ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None, show=1200):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("!! HTTP", e.code, method, path, e.read().decode()[:show])
+                  return None
+
+          v = call("GET", "/v1/apps/%s/appStoreVersions?filter[platform]=IOS&limit=5" % APP)
+          ver = next((x["id"] for x in (v.get("data", []) if v else []) if x["attributes"].get("versionString") == "1.0"), None)
+          vl = call("GET", "/v1/appStoreVersions/%s/appStoreVersionLocalizations?limit=20" % ver)
+          loc = next((x["id"] for x in (vl.get("data", []) if vl else []) if x["attributes"].get("locale") == "en-US"), None)
+          print("version", ver, "loc", loc)
+
+          sets = call("GET", "/v1/appStoreVersionLocalizations/%s/appScreenshotSets?limit=20" % loc)
+          for s in (sets.get("data", []) if sets else []):
+              dt = s["attributes"].get("screenshotDisplayType")
+              print("existing set", dt, s["id"])
+              if dt.startswith("APP_IPHONE"):
+                  shots = call("GET", "/v1/appScreenshotSets/%s/appScreenshots?limit=20" % s["id"])
+                  for x in (shots.get("data", []) if shots else []):
+                      print("   delete", x["attributes"].get("fileName"), "->", "ok" if call("DELETE", "/v1/appScreenshots/%s" % x["id"]) is not None else "fail")
+                  print("   delete set ->", "ok" if call("DELETE", "/v1/appScreenshotSets/%s" % s["id"]) is not None else "fail")
+
+          order = ["prologue", "home", "level", "archive"]
+
+          def upload(folder, display_type):
+              sid = None
+              for t in display_type:
+                  r = call("POST", "/v1/appScreenshotSets", {"data": {"type": "appScreenshotSets",
+                      "attributes": {"screenshotDisplayType": t},
+                      "relationships": {"appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": loc}}}}})
+                  if r:
+                      sid = r["data"]["id"]; print("created set", t, sid); break
+              if not sid:
+                  print("no set created"); return
+              files = sorted(pathlib.Path(folder).glob("*.png"), key=lambda p: order.index(p.stem) if p.stem in order else 99)
+              for f in files:
+                  blob = f.read_bytes()
+                  r = call("POST", "/v1/appScreenshots", {"data": {"type": "appScreenshots",
+                      "attributes": {"fileSize": len(blob), "fileName": f.name},
+                      "relationships": {"appScreenshotSet": {"data": {"type": "appScreenshotSets", "id": sid}}}}})
+                  if not r: continue
+                  img = r["data"]
+                  for op in (img["attributes"].get("uploadOperations") or []):
+                      off = op.get("offset", 0); ln = op.get("length", len(blob))
+                      req = urllib.request.Request(op["url"], data=blob[off:off+ln], method=op.get("method", "PUT"))
+                      for h in op.get("requestHeaders", []):
+                          req.add_header(h["name"], h["value"])
+                      try: urllib.request.urlopen(req).read()
+                      except urllib.error.HTTPError as e: print("  chunk fail", e.code)
+                  rr = call("PATCH", "/v1/appScreenshots/%s" % img["id"], {"data": {"type": "appScreenshots",
+                      "id": img["id"], "attributes": {"uploaded": True, "sourceFileChecksum": hashlib.md5(blob).hexdigest()}}})
+                  print("  uploaded", f.name, "ok" if rr is not None else "patch failed")
+              return sid
+
+          sid = upload("assets/iphone", ["APP_IPHONE_69", "APP_IPHONE_67", "APP_IPHONE_65"])
+          if sid:
+              time.sleep(90)
+              shots = call("GET", "/v1/appScreenshotSets/%s/appScreenshots?limit=20" % sid)
+              for x in (shots.get("data", []) if shots else []):
+                  a = x["attributes"]; st = a.get("assetDeliveryState") or {}
+                  print("STATE", a.get("fileName"), st.get("state"), st.get("errors"))
+          PY
