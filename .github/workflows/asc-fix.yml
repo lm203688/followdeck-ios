@@ -1,0 +1,125 @@
+name: ASC fix and relink
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fix:
+    name: Fill missing links, relink public beta, retry review
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+      EXT_GROUP: "9c1a428a-7db4-450b-94e4-c8ad26a57e94"
+      PRIVACY: "https://lm203688.github.io/compile-errors/privacy.html"
+      SITE: "https://lm203688.github.io/compile-errors/"
+
+    steps:
+      - run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+      - run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+      - run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib, sys
+
+          KID=os.environ["ASC_KEY_ID"]; ISS=os.environ["ASC_ISSUER_ID"]
+          KEY=pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP=os.environ["APP_ID"]; G=os.environ["EXT_GROUP"]
+          PRIV=os.environ["PRIVACY"]; SITE=os.environ["SITE"]
+          BASE="https://api.appstoreconnect.apple.com"
+
+          def tok():
+              n=int(time.time())
+              return jwt.encode({"iss":ISS,"iat":n,"exp":n+780,"aud":"appstoreconnect-v1"},
+                  KEY, algorithm="ES256", headers={"kid":KID,"typ":"JWT"})
+
+          def call(method,p,body=None):
+              data=json.dumps(body).encode() if body is not None else None
+              r=urllib.request.Request(BASE+p, data=data, method=method,
+                  headers={"Authorization":"Bearer "+tok(),"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(r) as h:
+                      raw=h.read().decode(); return h.status, (json.loads(raw) if raw.strip() else {})
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode()[:900]
+
+          # 1) appInfoLocalization -> privacyPolicyUrl
+          st,info = call("GET","/v1/apps/%s/appInfoLocalizations" % APP)
+          print("appInfoLoc", st)
+          if isinstance(info,dict) and info.get("data"):
+              for loc in info["data"]:
+                  lid=loc["id"]; lc=loc["attributes"].get("locale")
+                  print("  loc",lc,"privacy=",loc["attributes"].get("privacyPolicyUrl"))
+                  if lc and lc.startswith("en"):
+                      s,r=call("PATCH","/v1/appInfoLocalizations/%s" % lid,
+                        {"data":{"type":"appInfoLocalizations","id":lid,"attributes":{"privacyPolicyUrl":PRIV}}})
+                      print("  patch appInfoLoc",s,str(r)[:200])
+
+          # 2) betaAppLocalization -> privacyPolicyUrl + marketingUrl
+          st,bl = call("GET","/v1/betaAppLocalizations?filter[app]=%s" % APP)
+          if isinstance(bl,dict) and bl.get("data"):
+              bid=bl["data"][0]["id"]
+              s,r=call("PATCH","/v1/betaAppLocalizations/%s" % bid,
+                {"data":{"type":"betaAppLocalizations","id":bid,
+                 "attributes":{"privacyPolicyUrl":PRIV,"marketingUrl":SITE}}})
+              print("patch betaAppLoc",s,str(r)[:200])
+
+          # 3) version localization marketingUrl (best effort)
+          st,v = call("GET","/v1/apps/%s/appStoreVersions" % APP)
+          vid=None
+          if isinstance(v,dict) and v.get("data"):
+              for x in v["data"]:
+                  if x["attributes"].get("versionString")=="1.0":
+                      vid=x["id"]; print("version",vid,x["attributes"].get("appStoreState"))
+              if vid:
+                  st,vl=call("GET","/v1/appStoreVersions/%s/appStoreVersionLocalizations" % vid)
+                  if isinstance(vl,dict) and vl.get("data"):
+                      for loc in vl["data"]:
+                          lc=loc["attributes"].get("locale")
+                          if lc and lc.startswith("en"):
+                              s,r=call("PATCH","/v1/appStoreVersionLocalizations/%s" % loc["id"],
+                                {"data":{"type":"appStoreVersionLocalizations","id":loc["id"],
+                                 "attributes":{"marketingUrl":SITE,"supportUrl":SITE+"support.html"}}})
+                              print("  patch verLoc marketing",s,str(r)[:200])
+
+          # 4) build id
+          st,b=call("GET","/v1/builds?filter[app]=%s&limit=1&sort=-uploadedDate" % APP)
+          BUILD=b["data"][0]["id"]
+          print("build",BUILD[:8])
+
+          # 5) relink public beta: off then on
+          st,r=call("PATCH","/v1/betaGroups/%s" % G,
+              {"data":{"type":"betaGroups","id":G,"attributes":{"publicLinkEnabled":False}}})
+          print("link off",st,str(r)[:200])
+          time.sleep(6)
+          st,r=call("PATCH","/v1/betaGroups/%s" % G,
+              {"data":{"type":"betaGroups","id":G,"attributes":{"publicLinkEnabled":True}}})
+          print("link on",st,str(r)[:400])
+          time.sleep(4)
+          st,r=call("GET","/v1/betaGroups/%s?fields[betaGroups]=name,publicLink,publicLinkEnabled,publicLinkId" % G)
+          print("link now", json.dumps(r)[:500] if isinstance(r,dict) else r)
+
+          # 6) retry beta app review submission
+          for attempt in (1,2,3):
+              st,r=call("POST","/v1/betaAppReviewSubmissions",
+                {"data":{"type":"betaAppReviewSubmissions",
+                 "relationships":{"build":{"data":{"type":"builds","id":BUILD}}}}})
+              print("beta submit try%d ->" % attempt, st, str(r)[:600])
+              if st in (200,201):
+                  break
+              time.sleep(45)
+
+          # 7) final state
+          st,r=call("GET","/v1/builds/%s/buildBetaDetail" % BUILD)
+          print("betaDetail", json.dumps(r)[:500] if isinstance(r,dict) else r)
+          st,r=call("GET","/v1/betaAppReviewSubmissions?filter[build]=%s" % BUILD)
+          print("submissions", json.dumps(r)[:600] if isinstance(r,dict) else r)
+          PY
