@@ -1,0 +1,31 @@
+A phone is a set of instruments that nobody reads.
+
+Drift is the second field notebook in the Compile Errors series. The first one listened to rooms. This one reads their posture: which way is down, where the metal is, how much air is above you, how far you have turned. Twelve files, four sensors, no accounts, no network, no ads.
+
+Every reading is a difference. You zero the instrument somewhere you trust — the corridor you levelled yourself, the doorway of the room, the lobby before the doors close — and then you carry it to the place that feels wrong. The number that appears is the room minus your reference. It is small. That is the point.
+
+Then the game asks the only question that matters: what does that number mean?
+
+— A floor is a promise about which way is down. File 01 measures one that broke it by two degrees and kept it for fifty years.
+— A compass does not point north. File 02 finds the steel lintel it has been pointing at since 1954.
+— File 03 climbs a flight of stairs that the building has been calling a floor since before you were born.
+
+Halfway through the volume the readings stop being trustworthy, and the last file asks you to re-read all eleven before it and decide what they were measuring all along.
+
+WHAT IT IS
+
+• Twelve files, three acts, 60–90 minutes, no filler and no grinding
+• Real measurement: the accelerometer, the gyroscope, the magnetometer and the barometer in your phone, not a simulated dice roll
+• Every file ends in a conclusion you choose, not in a number you match
+• Works in a lift, a stairwell, a hotel room, a chapel, a corridor at night
+• Offline forever: no account, no cloud, no analytics, no purchases
+
+WHAT IT IS NOT
+
+• Not a physics lesson. Nothing in here explains a mechanism.
+• Not a horror game. Nothing jumps out.
+• Not a walking game. You can finish it standing still, if your room is wrong enough.
+
+Volume II (Vertigo) will add depth and speed. Volume I is complete on its own.
+
+Based on the novel The World's Compile Errors by Li Xing.
