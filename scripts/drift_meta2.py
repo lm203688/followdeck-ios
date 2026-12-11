@@ -5,7 +5,7 @@ BUNDLE = "com.lixing.compileerrorsdrift"
 KEYWORDS = "measurement puzzle,sensor,offline,atmospheric,single player,gyroscope,barometer,mystery"
 BOOLS = {"gambling", "socialMediaAgeRestricted", "unrestrictedWebAccess", "advertising",
          "messagingAndChat", "userGeneratedContent", "parentalControls", "lootBox",
-         "ageAssurance", "sharedLocation", "socialMedia"}
+         "ageAssurance", "sharedLocation", "socialMedia", "healthOrWellnessTopics"}
 ENUMS = {"alcoholTobaccoOrDrugUseOrReferences": "NONE", "contests": "NONE",
          "gamblingSimulated": "NONE", "medicalOrTreatmentInformation": "NONE",
          "profanityOrCrudeHumor": "NONE", "sexualContentGraphicAndNudity": "NONE",
