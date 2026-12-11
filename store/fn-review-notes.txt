@@ -1,0 +1,27 @@
+Compile Errors: Field Notes - App Review notes (submission 1.0 build 1)
+
+Purpose and audience: a measurement puzzle for adults who enjoy quiet, instrument-led
+experiences (players of The Room, Monument Valley, Return of the Obra Dinn). The phone is the
+instrument: the speaker emits a short chirp, the microphone listens for the echo, and the screen
+reports a distance. Twelve files, 60-90 minutes, one-time purchase, no ads, no accounts, no network.
+
+Setup and access: no account, no login, no sample files, no credentials. Launch the app; the
+prologue runs once; the home screen then lists twelve files. Each file is a two-step gesture:
+tap Zero in a reference position, then tap Read in the position the file describes. The verdict
+screen offers three conclusions; selecting the correct one closes the file and writes an archive
+entry. Files 01-03 are reachable in under three minutes and nothing is gated behind hardware.
+
+External services: none. No networking code, no third-party SDKs, no analytics, no crash
+reporting, no advertising, no AI service. All signal processing is on device.
+
+Regional differences: none. Identical in every storefront where offered; not offered in mainland
+China for regulatory reasons only.
+
+Regulated industry / protected material: not applicable. In-app purchase: none.
+
+Hardware behaviour: file 01 uses an ultrasonic sweep (17.5-19.5 kHz) that most adults cannot
+hear; on devices that cannot reproduce it the app silently falls back to a short audible 3.5 kHz
+burst, so a reviewer may hear a click. Microphone permission is requested on the first
+measurement, audio is processed in memory only, never written to disk, never transmitted.
+
+A screen recording of the submitted build on a physical iPhone is attached to this section.
