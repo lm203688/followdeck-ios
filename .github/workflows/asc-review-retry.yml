@@ -1,0 +1,84 @@
+name: ASC beta review retry
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    name: Retry beta app review submission
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+
+    steps:
+      - name: deps
+        run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+
+      - name: retry
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID = os.environ["ASC_KEY_ID"]; ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None, show=600):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("!! HTTP", e.code, method, path, e.read().decode()[:show])
+                  return None
+
+          b = call("GET", "/v1/builds?filter[app]=%s&limit=3&sort=-uploadedDate" % APP)
+          if not b or not b.get("data"):
+              print("no builds"); raise SystemExit(0)
+          build = next((x for x in b["data"] if x["attributes"].get("processingState") == "VALID"), None)
+          if not build:
+              print("no VALID build"); raise SystemExit(0)
+          bid = build["id"]
+          print("build", bid, "state", build["attributes"].get("processingState"),
+                "betaReviewState", build["attributes"].get("betaReviewState"))
+
+          s = call("GET", "/v1/betaAppReviewSubmissions?filter[build]=%s" % bid)
+          if s and s.get("data"):
+              print("submission exists:", json.dumps(s["data"][0]["attributes"])[:300])
+              raise SystemExit(0)
+
+          r = call("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
+              "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}}, show=800)
+          if r is not None:
+              print("SUBMITTED OK", json.dumps(r)[:300])
+          else:
+              print("still failing")
+
+          f = call("GET", "/v1/builds/%s" % bid)
+          print("final betaReviewState:", json.dumps(f["data"]["attributes"].get("betaReviewState")) if f else "?")
+          PY
