@@ -1,0 +1,22 @@
+WHAT THIS APP IS
+Compile Errors: Field Notes is a collection of twelve short audio-measurement puzzles. The phone is the instrument: the app plays a short pulse or tone through the speaker and listens with the microphone, and the player reads the timing and level of what comes back to answer a question the app has posed. Nothing else is on screen: no timer pressure, no failure state, no scoring. The fiction is a field notebook from a building surveyor; each file is one night's measurement and one small historical episode about a record that was misread.
+
+AUDIENCE AND VALUE
+People who like quiet, single-mechanic puzzle games and readers of the companion novel The World Compile Error. It gives them a physical thing to do with the phone in a room, in about six minutes per file, with no account, no network and no in-app purchase.
+
+HOW TO RUN THROUGH A FILE IN ABOUT SIXTY SECONDS
+1. Launch. Read the prologue, tap Continue for each paragraph, then Begin.
+2. From the list, open FILE 01, First Echo. Hold the phone so the speaker and microphone both face a hard flat surface at arm's length, for example a table edge or a wall.
+3. Tap Pulse. A spike appears on the timeline; a smaller second spike follows it. That second spike is the echo.
+4. When the echo is detected the file closes and the archive entry opens, with the reading, the tolerance and the dossier text.
+5. FILE 02, One Meter, works the same way but asks for a distance to a surface; three readings are needed and the app shows the running value and its tolerance.
+No account, no sign-in, no sample file and no external data are needed. Every file can be started again from the same screen.
+
+THE ATTACHED RECORDING
+The attached video is the full flow captured in the iOS Simulator on an M-series Mac: launch, prologue, FILE 01, Pulse, the file closing and the archive entry opening, in 37 seconds. The Simulator has no audio input device, so the two readings in this recording are synthesised and the app labels them in place as "demo trace · synthetic signal"; the judging, the timing and the screens are the shipping logic. On hardware the same flow reads the live microphone and the label does not appear. We are not able to record on a physical device from this account; we are asking the review team to run the four steps above on a device, which takes under a minute.
+
+DEVICE BEHAVIOUR THE REVIEW TEAM MAY SEE
+The reference pulse is 17.5 to 19.5 kHz, which is above the range most people hear; on devices whose speaker cannot reproduce it the app falls back to a 3.5 kHz pulse that is audible and short. If microphone access is declined the app stays usable, shows that the instrument is unavailable and explains how to grant access in Settings. Microphone audio is processed in memory only: it is not stored, not written to disk and not transmitted. The App Privacy answer is Data Not Collected.
+
+OUTSIDE SERVICES, REGIONS, REGULATION, PURCHASES
+No external service, platform, SDK, login or payment provider is involved; the app makes no network requests. It behaves the same in every region. It is not in a regulated industry; all text, illustration and audio are original to this title and no third-party assets are included. There is no in-app purchase, no subscription and no advertising; the app is sold once at $3.99.
