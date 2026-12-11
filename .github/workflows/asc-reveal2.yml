@@ -1,0 +1,68 @@
+name: ASC reveal 2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  r:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+      VID: "ee1d009f-33e3-431e-a993-1c2b6bbc5db6"
+      BUILD: "004590ba-f4ad-40ae-8267-bb336dd02a36"
+      INFO: "7fad9001-6608-403b-b247-1c145f9980d9"
+
+    steps:
+      - run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+      - run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+      - run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+          KID=os.environ["ASC_KEY_ID"]; ISS=os.environ["ASC_ISSUER_ID"]
+          KEY=pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP=os.environ["APP_ID"]; VID=os.environ["VID"]
+          BUILD=os.environ["BUILD"]; INFO=os.environ["INFO"]
+          BASE="https://api.appstoreconnect.apple.com"
+
+          def tok():
+              n=int(time.time())
+              return jwt.encode({"iss":ISS,"iat":n,"exp":n+780,"aud":"appstoreconnect-v1"},
+                  KEY, algorithm="ES256", headers={"kid":KID,"typ":"JWT"})
+
+          def call(m,p,b=None):
+              d=json.dumps(b).encode() if b is not None else None
+              r=urllib.request.Request(BASE+p,data=d,method=m,
+                  headers={"Authorization":"Bearer "+tok(),"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(r) as h:
+                      return h.status,h.read().decode()
+              except urllib.error.HTTPError as e:
+                  return e.code,e.read().decode()
+
+          def show(t,m,p,b=None,n=320):
+              s,body=call(m,p,b); print(">>",t,s,body[:n].replace("\n"," "))
+              return s,body
+
+          CRD="DOES_NOT_USE_THIRD_PARTY_CONTENT"
+          show("PATCH apps crd","PATCH","/v1/apps/%s" % APP,
+               {"data":{"type":"apps","id":APP,"attributes":{"contentRightsDeclaration":CRD}}})
+          show("PATCH appInfos crd","PATCH","/v1/appInfos/%s" % INFO,
+               {"data":{"type":"appInfos","id":INFO,"attributes":{"contentRightsDeclaration":CRD}}})
+          show("PATCH version build","PATCH","/v1/appStoreVersions/%s/relationships/build" % VID,
+               {"data":{"type":"builds","id":BUILD}})
+          show("GET version build","GET","/v1/appStoreVersions/%s/build" % VID)
+          show("probe appPricePoints v1","GET","/v1/apps/%s/appPricePoints?filter[territory]=USA&limit=5" % APP)
+          show("probe appPricePoints v2","GET","/v2/appPricePoints?filter[app]=%s&limit=5" % APP)
+          show("probe appDataUsages","GET","/v1/appDataUsages?filter[app]=%s&limit=10" % APP)
+          show("probe appPriceSchedules","GET","/v1/apps/%s/appPriceSchedule" % APP)
+          PY
