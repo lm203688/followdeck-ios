@@ -72,13 +72,13 @@ jobs:
           if ard and ard.get("data"):
               aid = ard["data"]["id"]
               attrs = {k: v for k, v in ard["data"]["attributes"].items() if k != "kidsAgeBand"}
-              print("existing ageRating fields:", list(attrs.keys()))
+              print("existing ageRating values:", {k: v for k, v in attrs.items() if v is not None})
               clean = {}
               for k, v in attrs.items():
-                  if isinstance(v, bool):
-                      clean[k] = False
-              if "unrestrictedWebAccess" in clean:
-                  clean["unrestrictedWebAccess"] = False
+                  if v is None:
+                      clean[k] = "NONE"
+                  else:
+                      clean[k] = v
               r = call("PATCH", "/v1/ageRatingDeclarations/%s" % aid,
                        {"data": {"type": "ageRatingDeclarations", "id": aid, "attributes": clean}})
               print("age rating patched:", r is not None)
@@ -97,8 +97,7 @@ jobs:
           if "EDUCATION" in lookup:
               r = call("PATCH", "/v1/appInfos/%s" % info_id, {"data": {"type": "appInfos", "id": info_id,
                   "relationships": {
-                      "primaryCategory": {"data": {"type": "appCategories", "id": "EDUCATION"}},
-                      "secondaryCategory": {"data": {"type": "appCategories", "id": "PUZZLE"}}}}})
+                      "primaryCategory": {"data": {"type": "appCategories", "id": "EDUCATION"}}}}})
               print("categories patched:", r is not None)
               if r:
                   a = r["data"]["attributes"]
