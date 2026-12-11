@@ -5,7 +5,7 @@ BUNDLE = "com.lixing.compileerrorsdrift"
 KEYWORDS = "measurement puzzle,sensor,offline,atmospheric,single player,gyroscope,barometer,mystery"
 BOOLS = {"gambling", "socialMediaAgeRestricted", "unrestrictedWebAccess", "advertising",
          "messagingAndChat", "userGeneratedContent", "parentalControls", "lootBox",
-         "ageAssurance", "sharedLocation", "inAppControls", "healthOrWellnessTopics"}
+         "ageAssurance", "sharedLocation"}
 ENUMS = {"alcoholTobaccoOrDrugUseOrReferences": "NONE", "contests": "NONE",
          "gamblingSimulated": "NONE", "medicalOrTreatmentInformation": "NONE",
          "profanityOrCrudeHumor": "NONE", "sexualContentGraphicAndNudity": "NONE",
@@ -63,24 +63,25 @@ def main():
         if "__error" not in res:
             print("age rating ok after", attempt, "attempts")
             return
-        detail = res["__detail"]
-        print("attempt", attempt, detail[:400].replace("\n", " "))
-        m = re.search(r"missing a required attribute.*?attribute '([A-Za-z]+)'", detail, re.S)
-        if m and m.group(1) not in attrs:
-            name = m.group(1)
-            attrs[name] = False if name in BOOLS or "Age" in name else "NONE"
-            print("add required", name, attrs[name])
-            continue
-        m = re.search(r"Unrecognized attribute name: '([A-Za-z]+)'", detail)
-        if m:
-            attrs.pop(m.group(1), None)
-            continue
-        m = re.search(r"attribute '([A-Za-z]+)'", detail)
-        if m and m.group(1) in attrs and isinstance(attrs[m.group(1)], str):
-            print("trying YES-ish for", m.group(1))
-            attrs[m.group(1)] = "YES"
-            continue
-        break
-
+        errors = json.loads(res["__detail"]).get("errors", [])
+        changed = False
+        for err in errors:
+            ptr = (err.get("source") or {}).get("pointer") or ""
+            name = ptr.rsplit("/", 1)[-1]
+            code = err.get("code", "")
+            print("attempt", attempt, code, name, err.get("detail", "")[:180].replace("\n", " "))
+            if "UNKNOWN" in code and name in attrs:
+                attrs.pop(name)
+                changed = True
+            elif "REQUIRED" in code and name and name not in attrs:
+                allowed = re.findall(r"[A-Z][A-Z_]{2,}", err.get("detail", ""))
+                if allowed:
+                    attrs[name] = allowed[0]
+                else:
+                    attrs[name] = False if name in BOOLS else "NONE"
+                changed = True
+        if not changed:
+            print("no automatic fix available")
+            return
 
 main()
