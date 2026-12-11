@@ -1,0 +1,16 @@
+name: Drift attach
+on:
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install --quiet pyjwt
+      - run: |
+          umask 077
+          printf '%s' "${{ secrets.ASC_KEY_CONTENT }}" > /tmp/AuthKey.p8
+      - run: python3 scripts/drift_attach.py
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
