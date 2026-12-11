@@ -1,0 +1,117 @@
+name: ASC metadata + review retry
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: "ASC app id"
+        required: false
+        default: "6845480602"
+
+permissions:
+  contents: read
+
+jobs:
+  meta:
+    name: Age rating, categories, review retry
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: ${{ github.event.inputs.app_id }}
+
+    steps:
+      - name: deps
+        run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+
+      - name: key
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+
+      - name: run
+        run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+
+          KID = os.environ["ASC_KEY_ID"]; ISS = os.environ["ASC_ISSUER_ID"]
+          KEY = pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP = os.environ["APP_ID"]
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def token():
+              now = int(time.time())
+              return jwt.encode({"iss": ISS, "iat": now, "exp": now + 780,
+                                 "aud": "appstoreconnect-v1"}, KEY, algorithm="ES256",
+                                headers={"kid": KID, "typ": "JWT"})
+
+          def call(method, path, body=None, show=1200):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(BASE + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw = r.read().decode()
+                      return json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as e:
+                  print("!! HTTP", e.code, method, path, e.read().decode()[:show])
+                  return None
+
+          # app info
+          ai = call("GET", "/v1/apps/%s/appInfos?limit=5" % APP)
+          info_id = ai["data"][0]["id"] if ai and ai.get("data") else None
+          print("appInfo", info_id)
+          if not info_id:
+              raise SystemExit(1)
+
+          # age rating declaration
+          ard = call("GET", "/v1/appInfos/%s/ageRatingDeclaration" % info_id)
+          if ard and ard.get("data"):
+              aid = ard["data"]["id"]
+              attrs = {k: v for k, v in ard["data"]["attributes"].items() if k != "kidsAgeBand"}
+              print("existing ageRating fields:", list(attrs.keys()))
+              clean = {}
+              for k, v in attrs.items():
+                  if isinstance(v, bool):
+                      clean[k] = False
+              if "unrestrictedWebAccess" in clean:
+                  clean["unrestrictedWebAccess"] = False
+              r = call("PATCH", "/v1/ageRatingDeclarations/%s" % aid,
+                       {"data": {"type": "ageRatingDeclarations", "id": aid, "attributes": clean}})
+              print("age rating patched:", r is not None)
+              if r:
+                  a = r["data"]["attributes"]
+                  print("ageRating after:", {k: a[k] for k in ("ageRatingOverride","kidsAgeBand") if k in a})
+          else:
+              print("no age rating declaration found")
+
+          # categories
+          cats = call("GET", "/v1/appCategories?filter[platforms]=IOS&limit=200")
+          lookup = {}
+          for c in (cats or {}).get("data", []):
+              lookup[c["id"]] = c["attributes"].get("name")
+          print("EDUCATION in list:", "EDUCATION" in lookup, "| PUZZLE:", "PUZZLE" in lookup)
+          if "EDUCATION" in lookup:
+              r = call("PATCH", "/v1/appInfos/%s" % info_id, {"data": {"type": "appInfos", "id": info_id,
+                  "relationships": {
+                      "primaryCategory": {"data": {"type": "appCategories", "id": "EDUCATION"}},
+                      "secondaryCategory": {"data": {"type": "appCategories", "id": "PUZZLE"}}}}})
+              print("categories patched:", r is not None)
+              if r:
+                  a = r["data"]["attributes"]
+                  print("primary cat id:", json.dumps(a.get("primaryCategory", ""))[:80])
+
+          # retry beta review
+          b = call("GET", "/v1/builds?filter[app]=%s&limit=1&sort=-uploadedDate" % APP)
+          bid = b["data"][0]["id"]
+          r = call("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
+              "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}, show=1500)
+          print("review submit:", "OK" if r is not None else "FAILED")
+
+          # state after
+          s = call("GET", "/v1/betaAppReviewSubmissions?filter[build]=%s" % bid)
+          print("submissions now:", json.dumps(s)[:400] if s else "fail")
+          PY
