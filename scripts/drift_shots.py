@@ -7,7 +7,7 @@ BUNDLE = "com.lixing.compileerrorsdrift"
 DESCRIPTION = pathlib.Path("store/description.txt").read_text().strip()
 SUPPORT = "https://lm203688.github.io/compile-errors/support.html"
 MARKETING = "https://lm203688.github.io/compile-errors/"
-SETS = [("APP_IPHONE_69", "shots/iphone-69"), ("APP_IPAD_PRO_3GEN_129", "shots/ipad-129")]
+SETS = [("APP_IPHONE_67", "shots/iphone-69"), ("APP_IPAD_PRO_3GEN_129", "shots/ipad-129")]
 
 
 def tok():
