@@ -1,0 +1,58 @@
+name: ASC final check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  f:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+      APP_ID: "6845480602"
+      BUILD: "004590ba-f4ad-40ae-8267-bb336dd02a36"
+
+    steps:
+      - run: python3 -m pip install --quiet --disable-pip-version-check pyjwt cryptography
+      - run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ASC_KEY_CONTENT" > /tmp/AuthKey.p8
+      - run: |
+          python3 - <<'PY'
+          import jwt, time, json, os, urllib.request, urllib.error, pathlib
+          KID=os.environ["ASC_KEY_ID"]; ISS=os.environ["ASC_ISSUER_ID"]
+          KEY=pathlib.Path("/tmp/AuthKey.p8").read_text()
+          APP=os.environ["APP_ID"]; BUILD=os.environ["BUILD"]
+          BASE="https://api.appstoreconnect.apple.com"
+          def tok():
+              n=int(time.time())
+              return jwt.encode({"iss":ISS,"iat":n,"exp":n+780,"aud":"appstoreconnect-v1"},
+                  KEY, algorithm="ES256", headers={"kid":KID,"typ":"JWT"})
+          def call(m,p,b=None):
+              d=json.dumps(b).encode() if b is not None else None
+              r=urllib.request.Request(BASE+p,data=d,method=m,
+                  headers={"Authorization":"Bearer "+tok(),"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(r) as h: return h.status,h.read().decode()
+              except urllib.error.HTTPError as e: return e.code,e.read().decode()
+
+          s,b=call("POST","/v1/betaAppReviewSubmissions",
+            {"data":{"type":"betaAppReviewSubmissions",
+             "relationships":{"build":{"data":{"type":"builds","id":BUILD}}}}})
+          print("BETA_SUBMIT",s,b[:500].replace("\n"," "))
+
+          s,b=call("GET","/v1/builds/%s/buildBetaDetail" % BUILD); print("BETA_DETAIL",s,b[:300].replace("\n"," "))
+          s,b=call("GET","/v1/betaAppReviewSubmissions?filter[build]=%s" % BUILD); print("BETA_SUBS",s,b[:300].replace("\n"," "))
+          s,b=call("GET","/v1/apps/%s/appStoreVersions" % APP)
+          if s==200:
+              for x in json.loads(b)["data"]:
+                  a=x["attributes"]; print("VERSION",a.get("versionString"),a.get("appStoreState"),"copyright=",a.get("copyright"))
+          s,b=call("GET","/v1/apps/%s" % APP)
+          if s==200: print("CRD",json.loads(b)["data"]["attributes"].get("contentRightsDeclaration"))
+          PY
