@@ -75,7 +75,7 @@ jobs:
                   "attributes": {"locale": "en-US", "feedbackEmail": "463102527@qq.com",
                                  "description": "Twelve rooms, four instruments, one conclusion per file.",
                                  "marketingUrl": "https://lm203688.github.io/compile-errors/"},
-                  "relationships": {"app": {"data": {"type": "apps", "id": APP}}}})
+                  "relationships": {"app": {"data": {"type": "apps", "id": APP}}}}}
               print("beta locale created", bool(r))
           else:
               print("beta locale exists")
@@ -90,7 +90,7 @@ jobs:
           if not internal:
               r = call("POST", "/v1/betaGroups", {"data": {"type": "betaGroups",
                   "attributes": {"name": "Drift Internal", "isInternalGroup": True},
-                  "relationships": {"app": {"data": {"type": "apps", "id": APP}}}})
+                  "relationships": {"app": {"data": {"type": "apps", "id": APP}}}}}
               print("internal create", bool(r))
               internal = (r or {}).get("data")
           if not internal:
