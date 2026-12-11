@@ -108,7 +108,7 @@ jobs:
           b = call("GET", "/v1/builds?filter[app]=%s&limit=1&sort=-uploadedDate" % APP)
           bid = b["data"][0]["id"]
           r = call("POST", "/v1/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions",
-              "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}, show=1500)
+              "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}}, show=1500)
           print("review submit:", "OK" if r is not None else "FAILED")
 
           # state after
