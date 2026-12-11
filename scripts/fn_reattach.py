@@ -46,10 +46,18 @@ md5 = hashlib.md5(data).hexdigest()
 size = len(data)
 print("video", size, "bytes md5", md5)
 
-att = call("POST", "/v1/appStoreReviewAttachments", {"data": {
-    "type": "appStoreReviewAttachments",
-    "attributes": {"fileSize": size, "fileName": VIDEO.name},
-    "relationships": {"appStoreReviewDetail": {"data": {"type": "appStoreReviewDetails", "id": rid}}}}}))
+att_body = {
+    "data": {
+        "type": "appStoreReviewAttachments",
+        "attributes": {"fileSize": size, "fileName": VIDEO.name},
+        "relationships": {
+            "appStoreReviewDetail": {
+                "data": {"type": "appStoreReviewDetails", "id": rid}
+            }
+        },
+    }
+}
+att = call("POST", "/v1/appStoreReviewAttachments", att_body)
 if "__error" in att:
     print("attach error", att)
     raise SystemExit(1)
