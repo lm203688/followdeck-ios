@@ -1,16 +1,9 @@
 import json, os, pathlib, time, urllib.error, urllib.request
 import jwt
 BASE="https://api.appstoreconnect.apple.com"
-NOTES = ("No account, login or network is required: the app reads only on-device sensors "
-         "(accelerometer, gyroscope, magnetometer, barometer) and stores progress locally.\n\n"
-         "Reviewer tips: every file is a two-step gesture - tap Zero somewhere calm, then tap Read "
-         "in the place the file describes. The verdict screen asks you to pick one of three "
-         "conclusions; there are no typed answers, no timers and no way to fail.\n\n"
-         "On devices without a barometer (some iPads, and the simulator) files 03 and 07 switch to "
-         "their magnetometer variants automatically and the screen says so. In the Simulator no "
-         "sensor exists at all, so the app replays a stored trace and labels it "
-         "'archived trace - not this room'. That is expected.\n\n"
-         "Files 01-03 are reachable in a few minutes; nothing is gated behind hardware.")
+NOTES = pathlib.Path("store/drift-review-notes.txt").read_text().strip()
+
+
 def tok():
     n=int(time.time())
     return jwt.encode({"iss":os.environ["ASC_ISSUER_ID"],"iat":n,"exp":n+780,"aud":"appstoreconnect-v1"},

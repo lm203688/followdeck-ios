@@ -1,0 +1,29 @@
+Compile Errors: Drift - App Review notes (submission 1.0 build 1)
+
+Purpose and audience: the second field notebook in the Compile Errors series, a puzzle game for
+adults who like quiet, instrument-led experiences. The phone reads its own room: which way is
+down (accelerometer), where the metal is (magnetometer), how much air is above you (barometer),
+how far you have turned (gyroscope). Twelve files, three acts, 60-90 minutes, one-time purchase,
+no ads, no accounts, no network, playable offline indefinitely.
+
+Setup and access: no account, no login, no sample files, no credentials. Launch the app; the
+prologue runs once; the home screen lists twelve files. Every file is a two-step gesture: tap
+Zero somewhere you trust, then tap Read where the file points you. The verdict screen then offers
+three conclusions instead of a typed answer; choosing the right one closes the file and writes an
+archive entry. Files 01-03 are reachable in under three minutes.
+
+External services: none. No networking code, no third-party SDKs, no analytics, no crash
+reporting, no advertising, no AI service. All readings are computed on device.
+
+Regional differences: none. Identical in every storefront where offered; not offered in mainland
+China for regulatory reasons only.
+
+Regulated industry / protected material: not applicable. In-app purchase: none.
+
+Hardware behaviour: on devices without a barometer (some iPads, and the Simulator) files 03 and 07
+switch automatically to their magnetometer variants and the screen says so. In the Simulator no
+sensor exists at all, so the app replays a stored trace and labels it "archived trace - not this
+room"; that is expected, not a bug. On a real iPhone every reading is live and none of the twelve
+files can be failed - the player can pick a wrong conclusion and try again immediately.
+
+A screen recording of the submitted build on a physical iPhone is attached to this section.
