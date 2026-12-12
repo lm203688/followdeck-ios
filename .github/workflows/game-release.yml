@@ -11,6 +11,10 @@ on:
         options:
           - inspect
           - release
+      build:
+        description: "CFBundleVersion for the archived build"
+        required: false
+        default: "2"
 
 permissions:
   contents: read
@@ -219,7 +223,7 @@ jobs:
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="Apple Distribution" \
             PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
-            CURRENT_PROJECT_VERSION=1 \
+            CURRENT_PROJECT_VERSION=${{ inputs.build }} \
             > "$RUNNER_TEMP/archive.log" 2>&1 || { grep -n "error:" "$RUNNER_TEMP/archive.log" | head -30; tail -25 "$RUNNER_TEMP/archive.log"; exit 1; }
           tail -3 "$RUNNER_TEMP/archive.log"
 
