@@ -15,6 +15,30 @@ on:
         description: "CFBundleVersion for the archived build"
         required: false
         default: "2"
+      game_repo:
+        description: "GitHub repo that holds the game source (owner/name)"
+        required: false
+        default: "lm203688/compile-errors"
+      project_name:
+        description: "XcodeGen project name (also the .xcodeproj base name)"
+        required: false
+        default: "CompileErrors"
+      scheme:
+        description: "Xcode scheme to archive"
+        required: false
+        default: "CompileErrors"
+      bundle_id:
+        description: "Bundle identifier to sign and upload"
+        required: false
+        default: "com.lixing.compileerrors"
+      app_name:
+        description: "App Store Connect app name (used when creating the app record)"
+        required: false
+        default: "Compile Errors: Field Notes"
+      sku:
+        description: "SKU used if the app record has to be created"
+        required: false
+        default: "FIELDNOTES001"
 
 permissions:
   contents: read
@@ -89,7 +113,7 @@ jobs:
       - name: Checkout the game
         uses: actions/checkout@v4
         with:
-          repository: lm203688/compile-errors
+          repository: ${{ inputs.game_repo }}
           path: game
 
       - name: Install XcodeGen
@@ -141,7 +165,10 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          BUNDLE_ID: com.lixing.compileerrors
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+          APP_NAME: ${{ inputs.app_name }}
+          APP_SKU: ${{ inputs.sku }}
+          APP_BUNDLE_NAME: ${{ inputs.project_name }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -173,7 +200,7 @@ jobs:
               print("bundle id exists:", bid)
           else:
               created = call("POST", "/v1/bundleIds", {"data": {"type": "bundleIds",
-                  "attributes": {"identifier": bundle, "name": "Field Notes", "platform": "IOS"}}})
+                  "attributes": {"identifier": bundle, "name": os.environ.get("APP_BUNDLE_NAME", "Game"), "platform": "IOS"}}})
               bid = created["data"]["id"]
               print("bundle id created:", bid)
 
@@ -190,8 +217,8 @@ jobs:
           # 2b. probe: can this key create the app record itself?
           try:
               call("POST", "/v1/apps", {"data": {"type": "apps", "attributes": {
-                  "name": "Compile Errors: Field Notes", "primaryLocale": "en-US",
-                  "sku": "FIELDNOTES001"}, "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}}}}})
+                  "name": os.environ["APP_NAME"], "primaryLocale": "en-US",
+                  "sku": os.environ["APP_SKU"]}, "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}}}}})
               print("APP RECORD CREATED")
           except Exception as exc:
               print("app create probe failed:", type(exc).__name__)
@@ -220,11 +247,11 @@ jobs:
           set -euo pipefail
           xcodegen generate
           xcodebuild archive \
-            -project CompileErrors.xcodeproj \
-            -scheme CompileErrors \
+            -project ${{ inputs.project_name }}.xcodeproj \
+            -scheme ${{ inputs.scheme }} \
             -configuration Release \
             -destination "generic/platform=iOS" \
-            -archivePath "$RUNNER_TEMP/FieldNotes.xcarchive" \
+            -archivePath "$RUNNER_TEMP/game.xcarchive" \
             DEVELOPMENT_TEAM=98KA35Y747 \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="Apple Distribution" \
@@ -236,6 +263,7 @@ jobs:
       - name: Export IPA
         env:
           PROFILE_UUID: ${{ steps.provision.outputs.uuid }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -246,13 +274,13 @@ jobs:
               "signingStyle": "manual",
               "uploadSymbols": True,
               "destination": "export",
-              "provisioningProfiles": {"com.lixing.compileerrors": os.environ["PROFILE_UUID"]},
+              "provisioningProfiles": {os.environ["BUNDLE_ID"]: os.environ["PROFILE_UUID"]},
           }
           with open("/tmp/ExportOptions.plist", "wb") as f:
               plistlib.dump(data, f)
           PY
           xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/FieldNotes.xcarchive" \
+            -archivePath "$RUNNER_TEMP/game.xcarchive" \
             -exportPath "$RUNNER_TEMP/ipa" \
             -exportOptionsPlist /tmp/ExportOptions.plist
           ls -lh "$RUNNER_TEMP/ipa"
@@ -260,7 +288,7 @@ jobs:
       - name: Keep the signed IPA
         uses: actions/upload-artifact@v4
         with:
-          name: FieldNotes-ipa
+          name: ipa
           path: ${{ runner.temp }}/ipa
           retention-days: 30
 
@@ -270,7 +298,8 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           set -euo pipefail
-          IPA="$RUNNER_TEMP/ipa/CompileErrors.ipa"
+          IPA=$(ls "$RUNNER_TEMP/ipa"/*.ipa | head -1)
+          echo "ipa: $IPA"
           test -f "$IPA"
           set +e
           xcrun altool --upload-app -f "$IPA" -t ios \
