@@ -63,7 +63,9 @@ final class StoreKitSubscriptionService: SubscriptionServiceProtocol {
     }
 
     func purchase(productID: String) async throws -> Set<String> {
-        #if os(iOS)
+        // StoreKit 2 purchase is available on iOS and visionOS; only non-Apple
+        // platforms fall through to the unsupported error.
+        #if os(iOS) || os(visionOS)
         let products = try await Product.products(for: [productID])
         guard let product = products.first(where: { $0.id == productID }) else {
             throw SubscriptionError.productNotFound
