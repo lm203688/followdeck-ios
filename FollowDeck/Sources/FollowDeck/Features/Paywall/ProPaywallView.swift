@@ -49,12 +49,16 @@ struct ProPaywallView: View {
                     } else {
                         headerSection
                         featureSection
+                        #if os(visionOS)
+                        visionOSNotice
+                        #else
                         if presentation.hasPlans {
                             planPicker
                         } else {
                             unavailableCard
                         }
                         purchaseSection
+                        #endif
                     }
                     restoreSection
                     messageSection
@@ -81,10 +85,17 @@ struct ProPaywallView: View {
 
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 8) {
+            #if os(visionOS)
+            Text("FollowDeck Pro")
+                .font(.title2.bold())
+            Text("The free plan on Apple Vision Pro keeps up to 20 clients, all stored on this device.")
+                .foregroundColor(.secondary)
+            #else
             Text("Unlock FollowDeck Pro")
                 .font(.title2.bold())
             Text("Remove the 20-client cap and keep an unlimited roster of clients.")
                 .foregroundColor(.secondary)
+            #endif
         }
     }
 
@@ -149,6 +160,24 @@ struct ProPaywallView: View {
             )
         }
     }
+
+    #if os(visionOS)
+    /// visionOS exposes no StoreKit purchase surface, so the paywall explains
+    /// where Pro can be bought instead of showing a CTA that can never complete.
+    private var visionOSNotice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Pro purchases are made on iPhone or iPad", systemImage: "iphone")
+                .font(.headline)
+            Text("Subscriptions can't be purchased on Apple Vision Pro. This app keeps the free plan here: up to 20 clients, stored on this device. Subscribe in FollowDeck on an iPhone or iPad, then use Restore Purchases below.")
+                .foregroundColor(.secondary)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.secondary.opacity(0.08))
+        )
+    }
+    #endif
 
     private var unavailableCard: some View {
         VStack(alignment: .leading, spacing: 8) {
