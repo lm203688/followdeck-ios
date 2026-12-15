@@ -374,7 +374,7 @@ jobs:
     # version, or submit for review.
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'visionos-upload'
     env:
-      UPLOAD_BUILD_NUMBER: "5"
+      UPLOAD_BUILD_NUMBER: "6"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
