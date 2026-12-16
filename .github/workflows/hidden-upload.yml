@@ -24,7 +24,7 @@ permissions:
 jobs:
   upload:
     name: Archive and upload
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - name: Checkout the game
@@ -45,6 +45,13 @@ jobs:
           sudo xcode-select -s "$chosen/Contents/Developer"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+
+          major=$(xcodebuild -version | head -1 | sed -E 's/Xcode ([0-9]+).*/\1/')
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iPhoneOS SDK: $sdk"
+          if [ "$major" -lt 27 ]; then
+            echo "::error::Xcode $major is below 27 - App Store requires iPhoneOS 27 SDK (ITMS-90725)"; exit 1
+          fi
 
       - name: Install XcodeGen
         run: brew install xcodegen
