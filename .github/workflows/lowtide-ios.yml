@@ -54,6 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           GODOT=$(cat "$RUNNER_TEMP/godot_path")
+          mkdir -p build/ios artifacts
           "$GODOT" --headless --path . --import || true
           "$GODOT" --headless --path . --export-release "iOS" build/ios 2>&1 | tail -30
           find build/ios -maxdepth 2 | head -40
