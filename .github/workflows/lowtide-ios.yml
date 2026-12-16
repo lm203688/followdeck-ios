@@ -85,16 +85,25 @@ jobs:
           set -euo pipefail
           APP=$(find "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name "*.app" | head -1)
           test -n "$APP"
+          echo "APP=$APP"; ls "$APP"
           UDID=$(xcrun simctl list devices available | grep -E "^\s+iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           echo "UDID=$UDID"
           test -n "$UDID"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl launch "$UDID" com.lixing.lowtide
-          sleep 10
           mkdir -p artifacts
+          (xcrun simctl launch --console "$UDID" com.lixing.lowtide > artifacts/console.log 2>&1 || echo "launch exited $?" >> artifacts/console.log) &
+          sleep 8
           xcrun simctl io "$UDID" screenshot artifacts/iphone-sim.png
+          echo "--- console ---"; tail -60 artifacts/console.log || true
+          echo "--- running? ---"; xcrun simctl spawn "$UDID" launchctl list | grep -i lowtide || echo "not in launchctl list"
+          echo "--- crash reports ---"; ls -la "$HOME/Library/Logs/DiagnosticReports/" 2>/dev/null || true
+          cp "$HOME"/Library/Logs/DiagnosticReports/*owtide* artifacts/ 2>/dev/null || true
+          cp "$HOME"/Library/Logs/DiagnosticReports/*Godot* artifacts/ 2>/dev/null || true
+          cp "$HOME"/Library/Logs/DiagnosticReports/*Hidden* artifacts/ 2>/dev/null || true
+          xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'processImagePath CONTAINS "owtide" OR processImagePath CONTAINS "Godot" OR eventMessage CONTAINS "lowtide"' > artifacts/sim-log.txt 2>&1 || true
+          tail -40 artifacts/sim-log.txt || true
           xcrun simctl shutdown "$UDID" || true
 
       - name: Upload artifacts
