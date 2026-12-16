@@ -85,7 +85,9 @@ jobs:
           set -euo pipefail
           APP=$(find "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name "*.app" | head -1)
           test -n "$APP"
-          echo "APP=$APP"; ls "$APP"
+          echo "APP=$APP"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" -c "Print :CFBundleExecutable" "$APP/Info.plist"
+          file "$APP"/$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
           UDID=$(xcrun simctl list devices available | grep -E "^\s+iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           echo "UDID=$UDID"
           test -n "$UDID"
@@ -93,17 +95,20 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
           mkdir -p artifacts
-          (xcrun simctl launch --console "$UDID" com.lixing.lowtide > artifacts/console.log 2>&1 || echo "launch exited $?" >> artifacts/console.log) &
-          sleep 8
-          xcrun simctl io "$UDID" screenshot artifacts/iphone-sim.png
-          echo "--- console ---"; tail -60 artifacts/console.log || true
-          echo "--- running? ---"; xcrun simctl spawn "$UDID" launchctl list | grep -i lowtide || echo "not in launchctl list"
-          echo "--- crash reports ---"; ls -la "$HOME/Library/Logs/DiagnosticReports/" 2>/dev/null || true
-          cp "$HOME"/Library/Logs/DiagnosticReports/*owtide* artifacts/ 2>/dev/null || true
-          cp "$HOME"/Library/Logs/DiagnosticReports/*Godot* artifacts/ 2>/dev/null || true
-          cp "$HOME"/Library/Logs/DiagnosticReports/*Hidden* artifacts/ 2>/dev/null || true
-          xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'processImagePath CONTAINS "owtide" OR processImagePath CONTAINS "Godot" OR eventMessage CONTAINS "lowtide"' > artifacts/sim-log.txt 2>&1 || true
-          tail -40 artifacts/sim-log.txt || true
+          date -u
+          xcrun simctl launch "$UDID" com.lixing.lowtide || true
+          sleep 3
+          xcrun simctl io "$UDID" screenshot artifacts/iphone-sim-3s.png
+          sleep 4
+          xcrun simctl io "$UDID" screenshot artifacts/iphone-sim-7s.png
+          echo "--- launchctl ---"; xcrun simctl spawn "$UDID" launchctl list | grep -i lowtide || echo "not running"
+          echo "--- crash reports ---"
+          find "$HOME/Library/Logs/DiagnosticReports" -newermt "-5 minutes" -type f 2>/dev/null || true
+          find "$HOME/Library/Logs/DiagnosticReports" -newermt "-5 minutes" -type f -exec cp {} artifacts/ \; 2>/dev/null || true
+          find "$HOME/Library/Developer/CoreSimulator/Devices/$UDID" -name "*.ips" -newermt "-5 minutes" 2>/dev/null | head -5 || true
+          echo "--- sim log ---"
+          xcrun simctl spawn "$UDID" log show --last 1m --style compact --predicate 'process == "SpringBoard" OR process == "runningboardd" OR process == "ReportCrash" OR process == "osanalyticshelper" OR process == "ios"' 2>&1 | grep -iE "lowtide|\bios\b|crash|exception|Termination|signal|exit|abort|dyld|Library|fault" | tail -80 > artifacts/sim-log.txt || true
+          cat artifacts/sim-log.txt
           xcrun simctl shutdown "$UDID" || true
 
       - name: Upload artifacts
