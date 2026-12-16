@@ -1,0 +1,103 @@
+name: LowTide iOS probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sim:
+    name: Godot iOS export + simulator launch
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Checkout LowTide
+        uses: actions/checkout@v4
+        with:
+          repository: lm203688/low-tide
+          path: game
+
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          chosen=""
+          for app in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -Vr); do
+            if [ -d "$app/Contents/Developer" ]; then chosen="$app"; break; fi
+          done
+          test -n "$chosen" || { echo "::error::No Xcode"; exit 1; }
+          sudo xcode-select -s "$chosen/Contents/Developer"
+          xcodebuild -version
+          xcrun simctl list devices available | head -30
+
+      - name: Install Godot 4.3 and iOS export templates
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_macos.universal.zip
+          rm -rf godot_app && mkdir godot_app && unzip -q godot.zip -d godot_app
+          find godot_app -maxdepth 3 -name "*.app"
+          GODOT=$(find godot_app -maxdepth 3 -name "Godot.app" | head -1)/Contents/MacOS/Godot
+          echo "$GODOT" > "$RUNNER_TEMP/godot_path"
+          "$GODOT" --version
+          curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          rm -rf tpz && mkdir tpz && unzip -q templates.tpz -d tpz
+          DEST="$HOME/Library/Application Support/Godot/export_templates/4.3.stable"
+          mkdir -p "$DEST"
+          cp tpz/templates/* "$DEST"/
+          ls -lh "$DEST/ios.zip"
+
+      - name: Import and export iOS Xcode project
+        working-directory: game
+        run: |
+          set -euo pipefail
+          GODOT=$(cat "$RUNNER_TEMP/godot_path")
+          "$GODOT" --headless --path . --import || true
+          "$GODOT" --headless --path . --export-release "iOS" build/ios 2>&1 | tail -30
+          find build/ios -maxdepth 2 | head -40
+          ls -d build/ios/*.xcodeproj
+
+      - name: Build for iOS simulator
+        working-directory: game
+        run: |
+          set -euo pipefail
+          PROJECT=$(ls -d build/ios/*.xcodeproj | head -1)
+          echo "PROJECT=$PROJECT"
+          xcodebuild -list -project "$PROJECT"
+          TARGET=$(basename "$PROJECT" .xcodeproj)
+          xcodebuild build \
+            -project "$PROJECT" \
+            -target "$TARGET" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" \
+            2>&1 | tail -40
+          find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 3 -name "*.app"
+
+      - name: Launch on simulator and capture
+        working-directory: game
+        run: |
+          set -euo pipefail
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name "*.app" | head -1)
+          test -n "$APP"
+          UDID=$(xcrun simctl list devices available | grep -E "^\s+iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "UDID=$UDID"
+          test -n "$UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.lixing.lowtide
+          sleep 10
+          mkdir -p artifacts
+          xcrun simctl io "$UDID" screenshot artifacts/iphone-sim.png
+          xcrun simctl shutdown "$UDID" || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lowtide-ios-sim
+          path: game/artifacts
+          if-no-files-found: warn
