@@ -57,14 +57,14 @@ jobs:
           mkdir -p build/ios artifacts
           "$GODOT" --headless --path . --import || true
           "$GODOT" --headless --path . --export-release "iOS" build/ios 2>&1 | tail -30
-          find build/ios -maxdepth 2 | head -40
-          ls -d build/ios/*.xcodeproj
+          find build -maxdepth 3 | head -40
+          find build -maxdepth 3 -name '*.xcodeproj' | head -1 | grep -q .
 
       - name: Build for iOS simulator
         working-directory: game
         run: |
           set -euo pipefail
-          PROJECT=$(ls -d build/ios/*.xcodeproj | head -1)
+          PROJECT=$(find build -maxdepth 3 -name "*.xcodeproj" | head -1)
           echo "PROJECT=$PROJECT"
           xcodebuild -list -project "$PROJECT"
           TARGET=$(basename "$PROJECT" .xcodeproj)
