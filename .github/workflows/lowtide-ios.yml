@@ -30,11 +30,13 @@ jobs:
           xcodebuild -version
           xcrun simctl list devices available | head -30
 
-      - name: Install Godot 4.3 and iOS export templates
+      - name: Install Godot 4.8 and iOS export templates
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_macos.universal.zip
+          ARCH=$(uname -m); echo "ARCH=$ARCH"
+          if [ "$ARCH" = "arm64" ]; then GURL="https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos.arm64.zip"; else GURL="https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos.x86_64.zip"; fi
+          curl -fsSL -o godot.zip "$GURL"
           rm -rf godot_app && mkdir godot_app && unzip -q godot.zip -d godot_app
           find godot_app -maxdepth 5 | head -20
           GODOT=$(find godot_app -type f -perm +111 -name "Godot*" | head -1)
@@ -42,11 +44,12 @@ jobs:
           test -x "$GODOT"
           echo "$PWD/$GODOT" > "$RUNNER_TEMP/godot_path"
           "$GODOT" --version
-          curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
           rm -rf tpz && mkdir tpz && unzip -q templates.tpz -d tpz
-          DEST="$HOME/Library/Application Support/Godot/export_templates/4.3.stable"
+          DEST="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
           mkdir -p "$DEST"
           cp tpz/templates/* "$DEST"/
+          ls -lh "$DEST" | head -25
           ls -lh "$DEST/ios.zip"
 
       - name: Import and export iOS Xcode project
