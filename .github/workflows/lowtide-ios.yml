@@ -40,7 +40,7 @@ jobs:
           GODOT=$(find godot_app -type f -perm +111 -name "Godot*" | head -1)
           echo "GODOT=$GODOT"
           test -x "$GODOT"
-          echo "$GODOT" > "$RUNNER_TEMP/godot_path"
+          echo "$PWD/$GODOT" > "$RUNNER_TEMP/godot_path"
           "$GODOT" --version
           curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
           rm -rf tpz && mkdir tpz && unzip -q templates.tpz -d tpz
