@@ -4,13 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: "CoreEcho or Silent144"
+        description: "CoreEcho, Silent144, DeadMound or Tinnitus"
         required: true
         default: CoreEcho
         type: choice
         options:
           - CoreEcho
           - Silent144
+          - DeadMound
+          - Tinnitus
       build:
         description: "CFBundleVersion"
         required: true
@@ -95,7 +97,9 @@ jobs:
                              headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
           BASE = "https://api.appstoreconnect.apple.com"
           bundle = {"CoreEcho": "com.lixing.hiddenones.coreecho",
-                    "Silent144": "com.lixing.hiddenones.silent144"}[os.environ["APP"]]
+                    "Silent144": "com.lixing.hiddenones.silent144",
+                    "DeadMound": "com.lixing.hiddenones.deadmound",
+                    "Tinnitus": "com.lixing.hiddenones.tinnitus"}[os.environ["APP"]]
 
           def call(method, path, body=None):
               data = json.dumps(body).encode() if body is not None else None
@@ -169,7 +173,9 @@ jobs:
           python3 - <<'PY'
           import plistlib, os
           bundle = {"CoreEcho": "com.lixing.hiddenones.coreecho",
-                    "Silent144": "com.lixing.hiddenones.silent144"}[os.environ["APP"]]
+                    "Silent144": "com.lixing.hiddenones.silent144",
+                    "DeadMound": "com.lixing.hiddenones.deadmound",
+                    "Tinnitus": "com.lixing.hiddenones.tinnitus"}[os.environ["APP"]]
           data = {
               "method": "app-store-connect",
               "teamID": "98KA35Y747",
