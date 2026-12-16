@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: "CoreEcho, Silent144, DeadMound or Tinnitus"
+        description: "CoreEcho, Silent144, DeadMound, Tinnitus, MemorySea or EchoOfDyatlov"
         required: true
         default: CoreEcho
         type: choice
@@ -13,6 +13,8 @@ on:
           - Silent144
           - DeadMound
           - Tinnitus
+          - MemorySea
+          - EchoOfDyatlov
       build:
         description: "CFBundleVersion"
         required: true
@@ -106,7 +108,9 @@ jobs:
           bundle = {"CoreEcho": "com.lixing.hiddenones.coreecho",
                     "Silent144": "com.lixing.hiddenones.silent144",
                     "DeadMound": "com.lixing.hiddenones.deadmound",
-                    "Tinnitus": "com.lixing.hiddenones.tinnitus"}[os.environ["APP"]]
+                    "Tinnitus": "com.lixing.hiddenones.tinnitus",
+                    "MemorySea": "com.lixing.hiddenones.memorysea",
+                    "EchoOfDyatlov": "com.lixing.hiddenones.echoofdyatlov"}[os.environ["APP"]]
 
           def call(method, path, body=None):
               data = json.dumps(body).encode() if body is not None else None
@@ -182,7 +186,9 @@ jobs:
           bundle = {"CoreEcho": "com.lixing.hiddenones.coreecho",
                     "Silent144": "com.lixing.hiddenones.silent144",
                     "DeadMound": "com.lixing.hiddenones.deadmound",
-                    "Tinnitus": "com.lixing.hiddenones.tinnitus"}[os.environ["APP"]]
+                    "Tinnitus": "com.lixing.hiddenones.tinnitus",
+                    "MemorySea": "com.lixing.hiddenones.memorysea",
+                    "EchoOfDyatlov": "com.lixing.hiddenones.echoofdyatlov"}[os.environ["APP"]]
           data = {
               "method": "app-store-connect",
               "teamID": "98KA35Y747",
