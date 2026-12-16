@@ -70,7 +70,7 @@ jobs:
           TARGET=$(basename "$PROJECT" .xcodeproj)
           xcodebuild build \
             -project "$PROJECT" \
-            -target "$TARGET" \
+            -scheme "$TARGET" \
             -configuration Debug \
             -sdk iphonesimulator \
             -destination "generic/platform=iOS Simulator" \
