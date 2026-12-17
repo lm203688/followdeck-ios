@@ -112,13 +112,20 @@ jobs:
           bundle = "com.lixing.hiddenones.deadmound"
           def call(method, path, body=None):
               data = json.dumps(body).encode() if body is not None else None
-              req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-              try:
-                  with urllib.request.urlopen(req) as r:
-                      return json.load(r)
-              except urllib.error.HTTPError as e:
-                  print("HTTP", e.code, e.read().decode()[:800])
-                  raise
+              last = None
+              for attempt in range(4):
+                  req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=180) as r:
+                          return json.load(r)
+                  except urllib.error.HTTPError as e:
+                      print("HTTP", e.code, e.read().decode()[:800])
+                      raise
+                  except Exception as e:
+                      last = e
+                      print("retry", attempt + 1, repr(e)[:200], flush=True)
+                      time.sleep(5)
+              raise last
           found = call("GET", "/v1/bundleIds?filter[identifier]=%s" % bundle)
           bid = found["data"][0]["id"] if found["data"] else call("POST", "/v1/bundleIds", {"data": {"type": "bundleIds", "attributes": {"identifier": bundle, "name": "DeadMound", "platform": "IOS"}}})["data"]["id"]
           print("bundle", bid)
