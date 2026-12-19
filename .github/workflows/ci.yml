@@ -26,7 +26,7 @@ on:
           - attach-screenshots  # fetch CI screenshot artifacts internally and attach Pro paywall review screenshots
           - release   # sign, upload and submit for review (needs signing secrets)
       runs_on:
-        description: "Runner label: xcode-27 (self-hosted) or macos-latest (GitHub hosted)"
+        description: "Runner label: keep xcode-27 = GitHub-hosted macOS 27 image (free & unlimited on a public repo). macos-latest is Xcode 26.x and now fails the SDK 27 gate."
         required: false
         default: "xcode-27"
         type: string

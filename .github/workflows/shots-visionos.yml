@@ -6,8 +6,10 @@ name: shots-visionos
 # build for the xrOS simulator, install, launch with the same cold-launch args
 # the iOS shots job uses, and screenshot the running window.
 #
-# Runs on the self-hosted xcode-27 runner because the visionOS 26 deployment
-# target needs that SDK (a hosted macos-15 image tops out below it).
+# Runs on the `xcode-27` label, which is now the GitHub-hosted macOS 27 image
+# (Xcode 27.1 / iOS & visionOS SDK 27.1, free & unlimited on a public repo).
+# The legacy self-hosted runner behind the same label is retired; macos-15 tops
+# out at Xcode 26.x and is below this deployment target.
 
 on:
   workflow_dispatch:
