@@ -31,9 +31,14 @@ on:
         default: "xcode-27"
         type: string
       min_sdk_major:
-        description: "Minimum iOS SDK major accepted (27 = App Store hard gate, 26 = hosted Xcode 26.5)"
+        description: "Minimum iOS SDK major. 27 = App Store hard gate, keep it. 26 is legacy and only allowed with allow_old_sdk=true"
         required: false
         default: "27"
+        type: string
+      allow_old_sdk:
+        description: "true = permit a build with iOS SDK < 27 (accepts the ITMS-90725 email); default false"
+        required: false
+        default: "false"
         type: string
 
 env:
@@ -806,6 +811,11 @@ jobs:
           echo "iOS SDK: $SDK"
           SDK_MAJ=${SDK%%.*}
           MIN_MAJ="${{ github.event.inputs.min_sdk_major || '27' }}"
+          ALLOW_OLD="${{ github.event.inputs.allow_old_sdk || 'false' }}"
+          if [ "$MIN_MAJ" -lt 27 ] && [ "$ALLOW_OLD" != "true" ]; then
+            echo "::error::min_sdk_major=$MIN_MAJ < 27 would trigger ITMS-90725. Use runs_on=xcode-27 (Xcode 27). Pass allow_old_sdk=true only for an emergency build you accept the email for."
+            exit 1
+          fi
           if [ "$SDK_MAJ" -lt "$MIN_MAJ" ]; then
             echo "::error::iOS SDK $SDK is below required major $MIN_MAJ (ITMS-90725)."; exit 1
           fi
@@ -1024,6 +1034,11 @@ jobs:
           test "$BUILD" = "$EXPECTED_BUILD" || { echo "::error::Expected build $EXPECTED_BUILD, got $BUILD"; exit 1; }
           SDK_MAJOR_FROM_NAME=$(echo "$SDK_NAME" | sed -E 's/^iphoneos([0-9]+).*/\1/')
           MIN_MAJ="${{ github.event.inputs.min_sdk_major || '27' }}"
+          ALLOW_OLD="${{ github.event.inputs.allow_old_sdk || 'false' }}"
+          if [ "$MIN_MAJ" -lt 27 ] && [ "$ALLOW_OLD" != "true" ]; then
+            echo "::error::min_sdk_major=$MIN_MAJ < 27 would trigger ITMS-90725. Use runs_on=xcode-27 (Xcode 27). Pass allow_old_sdk=true only for an emergency build you accept the email for."
+            exit 1
+          fi
           case "$SDK_NAME" in
             iphoneos*) ;;
             *) echo "::error::IPA was linked against $SDK_NAME (expected iphoneos)"; exit 1 ;;
