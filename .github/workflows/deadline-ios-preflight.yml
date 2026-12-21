@@ -148,7 +148,8 @@ jobs:
           du -sh "$APP"
           ditto -c -k --keepParent "$RUNNER_TEMP/game.xcarchive" "$RUNNER_TEMP/deadline-ios-preflight.xcarchive.zip"
           ls -lh "$RUNNER_TEMP/deadline-ios-preflight.xcarchive.zip"
-          echo "DEADLINE_IOS_PREFLIGHT_OK commit=$(git -C game rev-parse --short HEAD) build=$BUILD_NUMBER sdk=$SDK_NAME"
+          SDKVER=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "DEADLINE_IOS_PREFLIGHT_OK commit=$(git -C game rev-parse --short HEAD) build=$BUILD_NUMBER sdk=$SDKVER"
 
       - name: Upload unsigned preflight archive
         if: always()
