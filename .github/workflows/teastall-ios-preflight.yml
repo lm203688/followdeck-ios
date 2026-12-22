@@ -84,16 +84,26 @@ jobs:
       - name: Boot main scene through the real export entry point
         working-directory: game
         run: |
-          set -o pipefail
-          GODOT=$(cat "$RUNNER_TEMP/godot_path")
-          set +e
-          timeout 40 "$GODOT" --headless --path . --quit-after 5 > "$RUNNER_TEMP/boot.log" 2>&1
-          code=$?
-          set -e
-          tail -12 "$RUNNER_TEMP/boot.log" || true
-          if grep -q "no main scene defined" "$RUNNER_TEMP/boot.log"; then echo "::error::main scene missing"; exit 1; fi
-          if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then echo "::error::main scene boot failed with exit $code"; exit 1; fi
-          echo "Main scene boot smoke OK (exit $code)"
+          python3 - <<'PY'
+          import os, subprocess, sys
+          godot = open(os.path.join(os.environ["RUNNER_TEMP"], "godot_path")).read().strip()
+          log_path = os.path.join(os.environ["RUNNER_TEMP"], "boot.log")
+          with open(log_path, "wb") as log:
+              try:
+                  code = subprocess.run([godot, "--headless", "--path", ".", "--quit-after", "5"],
+                                        stdout=log, stderr=subprocess.STDOUT, timeout=40).returncode
+              except subprocess.TimeoutExpired:
+                  code = 124
+          text = open(log_path, errors="replace").read()
+          print("\n".join(text.splitlines()[-12:]))
+          if "no main scene defined" in text:
+              print("::error::main scene missing")
+              sys.exit(1)
+          if code not in (0, 124):
+              print(f"::error::main scene boot failed with exit {code}")
+              sys.exit(1)
+          print(f"Main scene boot smoke OK (exit {code})")
+          PY
 
       - name: Export iOS Xcode project
         working-directory: game
