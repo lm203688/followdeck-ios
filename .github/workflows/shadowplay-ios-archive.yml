@@ -68,7 +68,7 @@ jobs:
           GODOT=$(cat "$RUNNER_TEMP/godot_path")
           for t in test_model test_progress test_audio test_touch test_layout test_daily; do
             echo "== $t"
-            "$GODOT" --headless --path . --script "res://tests/$t.gd" 2>&1 | tee "$RUNNER_TEMP/$t.log" | tail -3
+            "$GODOT" --headless --audio-driver Dummy --path . --script "res://tests/$t.gd" 2>&1 | tee "$RUNNER_TEMP/$t.log" | tail -3
             grep -qE "RESULT: PASS|0 failed" "$RUNNER_TEMP/$t.log" || { echo "::error::$t failed"; exit 1; }
           done
 
