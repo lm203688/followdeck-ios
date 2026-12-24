@@ -61,6 +61,12 @@ jobs:
           cp tpz/templates/* "$DEST"/
           ls -lh "$DEST/ios.zip"
 
+      - name: Import project assets
+        working-directory: game
+        run: |
+          set -euo pipefail
+          GODOT=$(cat "$RUNNER_TEMP/godot_path")
+          "$GODOT" --headless --audio-driver Dummy --path . --import 2>&1 | tail -12
       - name: Unit tests
         working-directory: game
         run: |
