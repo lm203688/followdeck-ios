@@ -151,12 +151,13 @@ jobs:
           SIMCTL_CHILD_ECHOES_AUTOPILOT=1 xcrun simctl launch --terminate-running-process --console-pty "$UDID" com.lixing.echoes.glassatelier > "$RUNNER_TEMP/app-console.log" 2>&1 &
           CONSOLE=$!
           DATA=""
-          for i in $(seq 1 40); do
-            sleep 2
-            xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/s$(printf '%02d' $i).png" || true
+          FOUND=0
+          for i in $(seq 1 80); do
+            sleep 3
             DATA=$(xcrun simctl get_app_container "$UDID" com.lixing.echoes.glassatelier data 2>/dev/null || true)
             if [ -n "${DATA:-}" ] && find "$DATA" -name autopilot_done 2>/dev/null | grep -q .; then
-              echo "autopilot marker found at iteration $i"
+              echo "autopilot marker found after $((i*3))s"
+              FOUND=1
               break
             fi
           done
@@ -165,6 +166,7 @@ jobs:
           kill -INT $REC || true
           wait $REC || true
           kill $CONSOLE || true
+          echo "marker_found=$FOUND"
           ls -lh "$RUNNER_TEMP/echoes-sim.mp4"
           if [ -n "${DATA:-}" ]; then
             find "$DATA" -name "autopilot.log" -exec cp {} "$RUNNER_TEMP/autopilot.log" \; 2>/dev/null || true
