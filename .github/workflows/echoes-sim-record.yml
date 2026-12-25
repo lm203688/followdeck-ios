@@ -72,23 +72,36 @@ jobs:
 
       - name: Build for iOS simulator
         run: |
-          set -euo pipefail
-          set +e
-          xcodebuild -project "$PROJECT_PATH" -scheme ios -configuration Debug \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
-            -derivedDataPath "$RUNNER_TEMP/dd" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build > "$RUNNER_TEMP/sim.log" 2>&1
-          status=$?
-          set -e
-          tail -40 "$RUNNER_TEMP/sim.log"
-          if [ $status -ne 0 ]; then
-            echo "::error::simulator build failed"
-            grep -n "error:" "$RUNNER_TEMP/sim.log" | head -30
+          set -uo pipefail
+          echo "--- template archs ---"
+          LIBGODOT=$(find game/build/ios -name "libgodot*.a" | head -1)
+          echo "libgodot: $LIBGODOT"
+          lipo -info "$LIBGODOT" || true
+          for x in $(find game/build/ios -maxdepth 2 -name "*.xcframework"); do echo "== $x"; ls "$x"; done
+          build_arch() {
+            local archs="$1" log="$2" dd="$3"
+            xcodebuild -project "$PROJECT_PATH" -scheme ios -configuration Debug \
+              -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+              ARCHS="$archs" ONLY_ACTIVE_ARCH=NO \
+              -derivedDataPath "$dd" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              build > "$log" 2>&1
+          }
+          ok=""
+          if build_arch arm64 "$RUNNER_TEMP/sim-arm64.log" "$RUNNER_TEMP/dd-arm64"; then
+            ok="arm64"
+          elif build_arch x86_64 "$RUNNER_TEMP/sim-x86.log" "$RUNNER_TEMP/dd-x86"; then
+            ok="x86_64"
+          fi
+          if [ -z "$ok" ]; then
+            echo "::error::simulator build failed for both arm64 and x86_64"
+            echo "--- arm64 tail ---"; tail -25 "$RUNNER_TEMP/sim-arm64.log"
+            echo "--- x86_64 tail ---"; tail -25 "$RUNNER_TEMP/sim-x86.log"
             exit 1
           fi
-          APP=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 4 -name "*.app" | head -1)
+          echo "SIM_ARCH=$ok"
+          echo "SIM_ARCH=$ok" >> "$GITHUB_ENV"
+          APP=$(find "$RUNNER_TEMP/dd-$ok/Build/Products" -maxdepth 4 -name "*.app" | head -1)
           echo "APP=$APP"
           test -n "$APP"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" -c "Print :UIDeviceFamily" -c "Print :MinimumOSVersion" "$APP/Info.plist"
@@ -99,8 +112,12 @@ jobs:
           set -euo pipefail
           ALL=$(xcrun simctl list runtimes | grep -E '^iOS ' | grep -oE 'iOS-[0-9]+(-[0-9]+)?' | sort -u -V)
           echo "available: $ALL"
-          OLD=$(echo "$ALL" | awk -F- '$2+0 <= 18' | tail -1)
-          PICK="${OLD:-$(echo "$ALL" | tail -1)}"
+          if [ "${SIM_ARCH:-arm64}" = "x86_64" ]; then
+            OLD=$(echo "$ALL" | awk -F- '$2+0 <= 18' | tail -1)
+            PICK="${OLD:-$(echo "$ALL" | tail -1)}"
+          else
+            PICK=$(echo "$ALL" | tail -1)
+          fi
           RUNTIME="com.apple.CoreSimulator.SimRuntime.${PICK}"
           echo "RUNTIME=$RUNTIME"
           DEVTYPE=$(xcrun simctl list devicetypes | grep -oE 'com\.apple\.CoreSimulator\.SimDeviceType\.iPhone-16-Pro' | head -1)
@@ -163,6 +180,7 @@ jobs:
             ${{ runner.temp }}/shots
             ${{ runner.temp }}/app-console.log
             ${{ runner.temp }}/device.log
-            ${{ runner.temp }}/sim.log
+            ${{ runner.temp }}/sim-arm64.log
+            ${{ runner.temp }}/sim-x86.log
           if-no-files-found: warn
           retention-days: 14
