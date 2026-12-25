@@ -6,6 +6,9 @@ on:
       settle:
         description: "Extra seconds of recording after the autopilot finishes"
         default: "6"
+      runner:
+        description: "Hosted macOS runner label"
+        default: "macos-15"
 
 permissions:
   contents: read
@@ -13,7 +16,7 @@ permissions:
 jobs:
   record:
     name: Boot iOS simulator and record
-    runs-on: macos-14
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 70
     steps:
       - name: Checkout Echoes Glass Atelier
